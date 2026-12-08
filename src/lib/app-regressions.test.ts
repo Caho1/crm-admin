@@ -284,6 +284,13 @@ test("customer materials persist as relations and search without orders, with ac
     const found = await (await invoke(search, `/api/customers?q=${encodeURIComponent(query)}`)).json();
     assert.ok(found.data.some((row: { id: number; orderCount: number }) => row.id === id && Number(row.orderCount) === 0));
   }
+  const byProduct = await (await invoke(search, "/api/customers?productId=1")).json();
+  assert.ok(
+    byProduct.data.some(
+      (row: { id: number; orderCount: number; productOrderCount?: number }) =>
+        row.id === id && Number(row.orderCount) === 0 && Number(row.productOrderCount || 0) === 0,
+    ),
+  );
   assert.equal((await (await invoke(search, "/api/customers?q=cjs700", 5)).json()).meta.total, 0);
   const bad = await invoke((r) => PUT(r, context), path, 1, write({ ...body, name: "Must Roll Back", materials: [{ productId: 1, competitorIds: [999] }] }));
   assert.equal(bad.status, 422);

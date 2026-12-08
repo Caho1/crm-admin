@@ -1,24 +1,28 @@
 "use client";
 
 import {
+  AppstoreOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   EditOutlined,
   EyeOutlined,
-  AppstoreOutlined,
   PlusOutlined,
   ReloadOutlined,
-  UnorderedListOutlined,
+  SettingOutlined,
+  TableOutlined,
 } from "@ant-design/icons";
 import {
   App,
   Button,
+  Checkbox,
   Descriptions,
   Empty,
   Form,
   Input,
   Modal,
-  Popconfirm,
   Pagination,
+  Popconfirm,
+  Popover,
   Segmented,
   Select,
   Table,
@@ -33,7 +37,8 @@ import type { TranslateVars } from "@/lib/i18n";
 import { showFormValidationError, setServerFormErrors } from "@/lib/form-errors";
 import { formatMaterialModels } from "@/lib/material-models";
 import { apiFetch } from "@/lib/client-fetch";
-import { dictLabel, dictLabelOf, type DictType } from "@/lib/dicts";
+import { dictLabel, dictLabelOf, type DictItem, type DictType } from "@/lib/dicts";
+import { useIsMobile } from "@/lib/use-is-mobile";
 import {
   FormValuesReset,
   ResourceFormFields,
@@ -60,12 +65,17 @@ export function picText(record: Record<string, unknown>) {
 
 type RowData = Record<string, unknown> & { id: number; canEdit?: number };
 type Column = {
+  key: string;
   title: string;
   dataIndex?: string;
-  key?: string;
   width?: number;
   ellipsis?: boolean;
-  kind?: "primary" | "status" | "product" | "money" | "date" | "number" | "dict" | "competitors" | "pic";
+  align?: "left" | "center" | "right";
+  fixed?: "left" | "right";
+  sortKey?: string;
+  defaultHidden?: boolean;
+  locked?: boolean;
+  kind?: "primary" | "status" | "product" | "money" | "date" | "number" | "quantity" | "dict" | "competitors" | "pic" | "bases";
   dictType?: DictType;
   classField?: string;
   currencyField?: string;
@@ -93,6 +103,48 @@ type Config = {
 
 type TFn = (text: string, vars?: TranslateVars) => string;
 
+const VIEW_STORAGE_KEY = "crm_customers_view_v2";
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+const DEFAULT_VISIBLE_KEYS: Record<ResourceKind, string[]> = {
+  customers: [
+    "name",
+    "shortName",
+    "category",
+    "materialModels",
+    "industry",
+    "location",
+    "pic",
+    "orderCount",
+    "totalQuantity",
+    "latestOrderDate",
+    "latestVisitDate",
+    "status",
+  ],
+  products: [
+    "className",
+    "grade",
+    "application",
+    "commonBases",
+    "customerCount",
+    "orderCount",
+    "totalQuantity",
+    "latestPrice",
+    "competitors",
+    "status",
+  ],
+};
+
+const ALL_COLUMN_KEYS: Record<ResourceKind, string[]> = {
+  customers: [...DEFAULT_VISIBLE_KEYS.customers, "id", "nameEn", "ownerName", "memberNames"],
+  products: [...DEFAULT_VISIBLE_KEYS.products, "brand", "supplier"],
+};
+
+const LOCKED_COLUMN_KEYS: Record<ResourceKind, string[]> = {
+  customers: ["name"],
+  products: ["grade"],
+};
+
 // 配置随语言重建：所有标题、列名、字段名、占位符在这里统一翻译
 function buildConfigs(t: TFn): Record<ResourceKind, Config> {
   const customerStatuses = customerStatusOptions(t);
@@ -109,26 +161,29 @@ function buildConfigs(t: TFn): Record<ResourceKind, Config> {
       dictFilters: [
         { key: "category", dictType: "customer_category", placeholder: t("全部分类") },
         { key: "industry", source: "industries", placeholder: t("全部行业") },
-        // 按型号找客户：口径是「买过这个型号」（有未删除的订单），选中后列表会多出该型号的订单笔数
-        { key: "productId", source: "products", placeholder: t("按已购型号筛选"), wide: true },
+        // 按型号找客户：同时覆盖「买过该型号」和「客户档案里已关联在用/开发中」的潜客
+        { key: "productId", source: "products", placeholder: t("按型号筛选"), wide: true },
       ],
       columns: [
-        { title: t("客户名称"), dataIndex: "name", width: 200, kind: "primary", ellipsis: true },
-        { title: t("使用材料型号"), dataIndex: "materialModels", width: 200, ellipsis: true },
-        { title: t("客户编号"), dataIndex: "id", width: 100, kind: "number" },
-        { title: t("简称"), dataIndex: "shortName", width: 110, ellipsis: true },
-        { title: t("英文名称"), dataIndex: "nameEn", width: 190, ellipsis: true },
-        { title: t("客户分类"), dataIndex: "category", width: 110, kind: "dict", dictType: "customer_category" },
-        { title: t("国家 / 地区"), key: "location", width: 130 },
-        { title: t("行业"), dataIndex: "industry", width: 110, ellipsis: true },
+        { key: "name", title: t("客户名称"), dataIndex: "name", width: 190, kind: "primary", align: "left", fixed: "left", ellipsis: true, sortKey: "name", locked: true },
+        { key: "shortName", title: t("简称"), dataIndex: "shortName", width: 110, align: "left", ellipsis: true },
+        { key: "category", title: t("客户分类"), dataIndex: "category", width: 96, kind: "dict", dictType: "customer_category", align: "center" },
+        { key: "materialModels", title: t("使用材料型号"), dataIndex: "materialModels", width: 190, align: "left", ellipsis: true },
+        { key: "industry", title: t("行业"), dataIndex: "industry", width: 110, align: "left", ellipsis: true },
+        { key: "location", title: t("国家 / 地区"), width: 125, align: "left", ellipsis: true },
         // 跟进人是表里 P.I.C 那一列的名字，跟系统账号无关；负责人才是系统用户。
         // 两位跟进人合成一列显示，避免第二列大部分是空的
-        { title: t("跟进人"), key: "pic", width: 130, ellipsis: true, kind: "pic" },
-        { title: t("负责人"), dataIndex: "ownerName", width: 110, ellipsis: true },
-        { title: t("协作人"), dataIndex: "memberNames", width: 110, ellipsis: true },
-        { title: t("最近拜访"), dataIndex: "latestVisitDate", width: 110, kind: "date" },
-        { title: t("订单"), dataIndex: "orderCount", width: 70, kind: "number" },
-        { title: t("状态"), dataIndex: "status", width: 100, kind: "status" },
+        { key: "pic", title: t("跟进人 (P.I.C)"), width: 110, ellipsis: true, kind: "pic", align: "left" },
+        { key: "orderCount", title: t("订单数"), dataIndex: "orderCount", width: 82, kind: "number", align: "right", sortKey: "orderCount" },
+        { key: "totalQuantity", title: t("累计吨数"), dataIndex: "totalQuantity", width: 96, kind: "quantity", align: "right", sortKey: "totalQuantity" },
+        { key: "latestOrderDate", title: t("最近下单"), dataIndex: "latestOrderDate", width: 120, kind: "date", align: "center", sortKey: "latestOrderDate" },
+        { key: "latestVisitDate", title: t("最近拜访"), dataIndex: "latestVisitDate", width: 120, kind: "date", align: "center", sortKey: "latestVisitDate" },
+        { key: "status", title: t("状态"), dataIndex: "status", width: 88, kind: "status", align: "center" },
+        // 默认隐藏，可在「列设置」按需勾选显示
+        { key: "id", title: t("客户编号"), dataIndex: "id", width: 92, kind: "number", align: "right", sortKey: "id", defaultHidden: true },
+        { key: "nameEn", title: t("英文名称"), dataIndex: "nameEn", width: 180, align: "left", ellipsis: true, defaultHidden: true },
+        { key: "ownerName", title: t("负责人"), dataIndex: "ownerName", width: 100, align: "left", ellipsis: true, defaultHidden: true },
+        { key: "memberNames", title: t("协作人"), dataIndex: "memberNames", width: 110, align: "left", ellipsis: true, defaultHidden: true },
       ],
       // 字段配置与客户详情页的编辑弹窗共用，见 customer-form.tsx
       fields: buildCustomerFields(t),
@@ -143,16 +198,24 @@ function buildConfigs(t: TFn): Record<ResourceKind, Config> {
       filterPlaceholder: t("产品状态"),
       filterOptions: [{ label: t("启用"), value: "active" }, { label: t("停用"), value: "inactive" }],
       adminWriteOnly: true,
-      dictFilters: [{ key: "className", dictType: "product_class", placeholder: t("全部大类") }],
+      dictFilters: [
+        { key: "className", dictType: "product_class", placeholder: t("全部大类") },
+        { key: "productionBase", dictType: "production_base", placeholder: t("供应基地") },
+      ],
       columns: [
-        { title: t("产品大类"), dataIndex: "className", width: 100, kind: "dict", dictType: "product_class" },
-        { title: t("型号 / 牌号（Grade）"), dataIndex: "grade", width: 180, kind: "primary" },
-        { title: t("品牌"), dataIndex: "brand", width: 130, ellipsis: true },
-        { title: t("供应商"), dataIndex: "supplier", width: 140, ellipsis: true },
-        { title: t("竞争型号"), key: "competitors", width: 200, kind: "competitors" },
-        { title: t("用途"), dataIndex: "application", width: 200, ellipsis: true },
-        { title: t("订单"), dataIndex: "orderCount", width: 70, kind: "number" },
-        { title: t("状态"), dataIndex: "status", width: 85, kind: "status" },
+        { key: "className", title: t("分类"), dataIndex: "className", width: 84, kind: "dict", dictType: "product_class", align: "center", fixed: "left", sortKey: "className" },
+        { key: "grade", title: t("型号"), dataIndex: "grade", width: 150, kind: "primary", align: "left", fixed: "left", sortKey: "grade", locked: true },
+        { key: "application", title: t("应用方向"), dataIndex: "application", width: 180, align: "left", ellipsis: true },
+        { key: "commonBases", title: t("常供基地"), dataIndex: "commonBases", width: 130, kind: "bases", align: "center" },
+        { key: "customerCount", title: t("成交客户"), dataIndex: "customerCount", width: 88, kind: "number", align: "right", sortKey: "customerCount" },
+        { key: "orderCount", title: t("订单数"), dataIndex: "orderCount", width: 80, kind: "number", align: "right", sortKey: "orderCount" },
+        { key: "totalQuantity", title: t("累计吨数"), dataIndex: "totalQuantity", width: 100, kind: "quantity", align: "right", sortKey: "totalQuantity" },
+        { key: "latestPrice", title: t("最近单价"), dataIndex: "latestPrice", width: 115, kind: "money", currencyField: "latestCurrency", align: "right", sortKey: "latestPrice" },
+        { key: "competitors", title: t("竞争型号"), width: 190, kind: "competitors", align: "left" },
+        { key: "status", title: t("状态"), dataIndex: "status", width: 80, kind: "status", align: "center", sortKey: "status" },
+        // 默认隐藏，可在「列设置」按需勾选显示
+        { key: "brand", title: t("品牌"), dataIndex: "brand", width: 120, align: "left", ellipsis: true, defaultHidden: true },
+        { key: "supplier", title: t("供应商"), dataIndex: "supplier", width: 130, align: "left", ellipsis: true, defaultHidden: true },
       ],
       fields: [
         { name: "__basic", label: t("基本产品信息"), type: "section" },
@@ -186,9 +249,40 @@ function filterOptionsFor(item: DictFilter, lookups: Lookups, t: TFn, locale: st
   return (lookups.industries || []).map((value) => ({ value, label: value }));
 }
 
-function formatNumber(value: unknown) {
+function formatNumber(value: unknown, maxDecimals = 2) {
   if (value === null || value === undefined || value === "") return "-";
-  return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(Number(value));
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "-";
+  return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: maxDecimals }).format(numeric);
+}
+
+function formatQuantity(value: unknown) {
+  return formatNumber(value, 3);
+}
+
+function formatCurrency(value: unknown) {
+  const code = String(value || "").trim().toUpperCase();
+  if (!code) return "";
+  return code === "CNY" ? "RMB" : code;
+}
+
+function formatMoney(value: unknown, currency: unknown) {
+  if (value === null || value === undefined || value === "") return "-";
+  const numeric = formatNumber(value, 2);
+  if (numeric === "-") return "-";
+  const unit = formatCurrency(currency);
+  return unit ? `${numeric} ${unit}` : numeric;
+}
+
+function normalizeBases(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item || "").trim()).filter(Boolean);
+  if (typeof value === "string") return value.split(/[,，、]/).map((item) => item.trim()).filter(Boolean);
+  return [];
+}
+
+function getStickyContainer(): HTMLElement | Window {
+  if (typeof window === "undefined") return undefined as unknown as Window;
+  return (document.querySelector(".ant-layout-content") as HTMLElement | null) || window;
 }
 
 export function ResourcePage({ resource }: { resource: ResourceKind }) {
@@ -197,6 +291,7 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
   const configs = useMemo(() => buildConfigs(t), [t]);
   const config = configs[resource];
   const user = useCurrentUser();
+  const isMobile = useIsMobile();
   const { message } = App.useApp();
   const [form] = Form.useForm();
   const [rows, setRows] = useState<RowData[]>([]);
@@ -204,25 +299,87 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [page, setPage] = useState(1);
-  const pageSize = 10; // 固定每页 10 条，不提供页大小切换
+  const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<string | undefined>();
   // 标签筛选统一放一个 map 里：新增一类标签筛选不用再加一个 useState
   const [dictFilter, setDictFilter] = useState<Record<string, string | undefined>>({});
-  // 卡片 / 列表视图切换：只有客户列表提供卡片视图，默认卡片，切换后的选择记在 localStorage
+  const [sortBy, setSortBy] = useState<string | undefined>();
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc" | undefined>();
+  // 表格 / 卡片视图切换：只有客户列表提供卡片视图，默认类 Excel 表格视图，切换后的选择记在 localStorage
   const supportsCards = resource === "customers";
-  const [view, setView] = useState<"list" | "card">("card");
+  const [view, setView] = useState<"list" | "card">("list");
   useEffect(() => {
     if (!supportsCards) return;
-    const saved = window.localStorage.getItem("crm_customers_view");
-    if (saved === "card" || saved === "list") setView(saved);
+    try {
+      const saved = window.localStorage.getItem(VIEW_STORAGE_KEY);
+      if (saved === "card" || saved === "list") setView(saved);
+    } catch {
+      // 忽略受限存储环境
+    }
   }, [supportsCards]);
   const changeView = (next: "list" | "card") => {
     setView(next);
-    window.localStorage.setItem("crm_customers_view", next);
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, next);
+    } catch {
+      // 忽略受限存储环境
+    }
   };
+
+  // 「列设置」显隐配置，按资源持久化在 localStorage
+  const columnStorageKey = `crm_table_columns_v1_${resource}`;
+  const [visibleColumnKeys, setVisibleColumnKeys] = useState<string[]>(() => DEFAULT_VISIBLE_KEYS[resource]);
+  useEffect(() => {
+    const defaults = DEFAULT_VISIBLE_KEYS[resource];
+    const allowed = new Set(ALL_COLUMN_KEYS[resource]);
+    const locked = LOCKED_COLUMN_KEYS[resource];
+    try {
+      const raw = window.localStorage.getItem(columnStorageKey);
+      if (!raw) {
+        setVisibleColumnKeys(defaults);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        setVisibleColumnKeys(defaults);
+        return;
+      }
+      const next = new Set(parsed.filter((item): item is string => typeof item === "string" && allowed.has(item)));
+      for (const key of locked) next.add(key);
+      setVisibleColumnKeys(ALL_COLUMN_KEYS[resource].filter((key) => next.has(key)));
+    } catch {
+      setVisibleColumnKeys(defaults);
+    }
+  }, [columnStorageKey, resource]);
+
+  const toggleColumn = (key: string, checked: boolean) => {
+    if (LOCKED_COLUMN_KEYS[resource].includes(key)) return;
+    setVisibleColumnKeys((prev) => {
+      const nextSet = new Set(prev);
+      if (checked) nextSet.add(key);
+      else nextSet.delete(key);
+      const next = ALL_COLUMN_KEYS[resource].filter((item) => nextSet.has(item));
+      try {
+        window.localStorage.setItem(columnStorageKey, JSON.stringify(next));
+      } catch {
+        // 忽略受限存储环境
+      }
+      return next;
+    });
+  };
+
+  const resetColumns = () => {
+    setVisibleColumnKeys(DEFAULT_VISIBLE_KEYS[resource]);
+    try {
+      window.localStorage.removeItem(columnStorageKey);
+    } catch {
+      // 忽略受限存储环境
+    }
+  };
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<RowData | null>(null);
   const [viewingProduct, setViewingProduct] = useState<RowData | null>(null);
@@ -250,6 +407,10 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
       if (query) params.set("q", query);
       if (filter && config.filterKey) params.set(config.filterKey, filter);
       for (const [key, value] of Object.entries(dictFilter)) if (value) params.set(key, value);
+      if (sortBy && sortOrder) {
+        params.set("sortBy", sortBy);
+        params.set("sortOrder", sortOrder);
+      }
       const response = await apiFetch(`${config.endpoint}?${params}`);
       const payload = await response.json();
       if (seq !== loadSeq.current) return;
@@ -261,7 +422,7 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [config.endpoint, config.filterKey, dictFilter, filter, message, page, pageSize, query, t]);
+  }, [config.endpoint, config.filterKey, dictFilter, filter, message, page, pageSize, query, sortBy, sortOrder, t]);
 
   useEffect(() => {
     void loadLookups();
@@ -282,6 +443,16 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
     }, 350);
     return () => clearTimeout(timer);
   }, [searchInput, query]);
+
+  const customersExportHref = useMemo(() => {
+    if (resource !== "customers") return "";
+    const params = new URLSearchParams();
+    if (query) params.set("q", query);
+    if (filter && config.filterKey) params.set(config.filterKey, filter);
+    for (const [key, value] of Object.entries(dictFilter)) if (value) params.set(key, value);
+    const qs = params.toString();
+    return qs ? `/api/data/customers-export?${qs}` : "/api/data/customers-export";
+  }, [config.filterKey, dictFilter, filter, query, resource]);
 
   const openCreate = useCallback(() => {
     if (config.adminWriteOnly && user.role !== "admin") return;
@@ -393,22 +564,79 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
     const count = Number(record.productOrderCount || 0);
     if (!count) return "";
     const quantity = Number(record.productQuantity || 0);
-    return `${t("{n} 笔", { n: count })} · ${t("{n} MT", { n: formatNumber(quantity) })}`;
+    return `${t("{n} 笔", { n: count })} · ${t("{n} MT", { n: formatQuantity(quantity) })}`;
   };
 
+  const visibleKeySet = useMemo(() => new Set(visibleColumnKeys), [visibleColumnKeys]);
+  const activeColumns = useMemo(
+    () => config.columns.filter((column) => visibleKeySet.has(column.key)),
+    [config.columns, visibleKeySet],
+  );
+
+  const handleTableChange: TableProps<RowData>["onChange"] = (pagination, _filters, sorter) => {
+    const singleSorter = Array.isArray(sorter) ? sorter[0] : sorter;
+    let nextSortBy = sortBy;
+    let nextSortOrder = sortOrder;
+    if (singleSorter) {
+      if (singleSorter.order === "ascend" || singleSorter.order === "descend") {
+        const candidate = String(singleSorter.columnKey || singleSorter.field || "");
+        const matched = config.columns.find((column) => column.key === candidate || column.dataIndex === candidate);
+        nextSortBy = matched?.sortKey;
+        nextSortOrder = nextSortBy ? (singleSorter.order === "ascend" ? "asc" : "desc") : undefined;
+      } else {
+        nextSortBy = undefined;
+        nextSortOrder = undefined;
+      }
+    }
+    const sortChanged = nextSortBy !== sortBy || nextSortOrder !== sortOrder;
+    const nextPageSize = pagination.pageSize || pageSize;
+    const sizeChanged = nextPageSize !== pageSize;
+    const nextPage = pagination.current || 1;
+    if (sortChanged) {
+      setSortBy(nextSortBy);
+      setSortOrder(nextSortOrder);
+      setPage(1);
+      if (sizeChanged) setPageSize(nextPageSize);
+      return;
+    }
+    if (sizeChanged) {
+      setPageSize(nextPageSize);
+      setPage(1);
+      return;
+    }
+    if (nextPage !== page) setPage(nextPage);
+  };
+
+  const handleDictCreated = useCallback((type: DictType, item: DictItem) => {
+    setLookups((prev) => {
+      const current = prev.dicts?.[type] || [];
+      if (current.some((existing) => existing.code === item.code)) return prev;
+      return {
+        ...prev,
+        dicts: {
+          ...prev.dicts,
+          [type]: [...current, item],
+        },
+      };
+    });
+  }, []);
+
   const tableColumns: TableProps<RowData>["columns"] = (() => {
-    const columns: TableProps<RowData>["columns"] = config.columns.map((column, index) => ({
+    const columns: TableProps<RowData>["columns"] = activeColumns.map((column) => ({
       title: column.title,
       dataIndex: column.dataIndex,
-      key: column.key || column.dataIndex,
+      key: column.key,
       width: column.width,
       ellipsis: column.ellipsis,
-      // 金额/数量类列右对齐，便于纵向扫读对比
-      align: column.kind === "money" || column.kind === "number" ? ("right" as const) : undefined,
-      // 首列为主键列时固定在左侧，横向滚动时不丢失行上下文
-      fixed: index === 0 && column.kind === "primary" ? ("left" as const) : undefined,
+      align: column.align ?? (column.kind === "money" || column.kind === "number" || column.kind === "quantity" ? "right" : "left"),
+      fixed: isMobile ? undefined : column.fixed,
+      sorter: Boolean(column.sortKey),
+      sortOrder: column.sortKey && sortBy === column.sortKey ? (sortOrder === "asc" ? "ascend" : "descend") : null,
       render: (value: unknown, record: RowData) => {
-        if (column.dataIndex === "materialModels") return formatMaterialModels([record.linkedMaterialModels, value].filter(Boolean).join(", ")) || "-";
+        if (column.dataIndex === "materialModels") {
+          const text = formatMaterialModels([record.linkedMaterialModels, value].filter(Boolean).join(", "));
+          return text || <span className={styles.muted}>-</span>;
+        }
         if (column.kind === "pic") {
           const text = picText(record);
           return text || <span className={styles.muted}>-</span>;
@@ -419,7 +647,12 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
         }
         if (column.kind === "primary") {
           if (resource === "customers") {
-            return <span className={styles.primaryCell} onClick={() => viewCustomer(record)}>{String(value || "-")}</span>;
+            const label = String(value || "-");
+            return (
+              <span className={styles.primaryCell} title={label} onClick={() => viewCustomer(record)}>
+                {label}
+              </span>
+            );
           }
           return (
             <Button type="link" className={styles.primaryCell} onClick={() => setViewingProduct(record)}>
@@ -436,6 +669,22 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
           const code = String(value || "");
           if (!code) return <span className={styles.muted}>-</span>;
           return <Tag>{dictLabelOf(column.dictType ? lookups.dicts?.[column.dictType] : undefined, code, locale)}</Tag>;
+        }
+        if (column.kind === "bases") {
+          const bases = normalizeBases(value);
+          if (!bases.length) return <span className={styles.muted}>-</span>;
+          const labels = bases.map((code) => ({
+            code,
+            label: dictLabelOf(lookups.dicts?.production_base, code, locale),
+          }));
+          return (
+            <Tooltip title={labels.map((item) => item.label).join("、")}>
+              <span className={styles.bases}>
+                {labels.slice(0, 2).map((item) => <Tag key={item.code} color="blue">{item.label}</Tag>)}
+                {labels.length > 2 ? <span className={styles.muted}>+{labels.length - 2}</span> : null}
+              </span>
+            </Tooltip>
+          );
         }
         if (column.kind === "competitors") {
           // 竞品可能有几十条，列表只出前 3 条，其余折成「+N」，完整清单在编辑弹窗里
@@ -457,9 +706,19 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
           return <span className={styles.product}><span className={styles.productClass}>{String(record.className)}</span>{String(record.grade)}</span>;
         }
         if (column.kind === "money") {
-          return <span className={styles.money}>{formatNumber(value)} {column.currencyField ? String(record[column.currencyField] || "") : ""}</span>;
+          const formatted = formatMoney(value, column.currencyField ? record[column.currencyField] : undefined);
+          return formatted === "-" ? <span className={styles.muted}>-</span> : <span className={styles.money}>{formatted}</span>;
         }
-        if (column.kind === "number") return <span className={styles.money}>{formatNumber(value)}</span>;
+        if (column.kind === "quantity") {
+          const formatted = formatQuantity(value);
+          if (formatted === "-") return <span className={styles.muted}>-</span>;
+          return <span className={Number(value) === 0 ? `${styles.money} ${styles.muted}` : styles.money}>{formatted}</span>;
+        }
+        if (column.kind === "number") {
+          const formatted = formatNumber(value);
+          if (formatted === "-") return <span className={styles.muted}>-</span>;
+          return <span className={Number(value) === 0 ? `${styles.money} ${styles.muted}` : styles.money}>{formatted}</span>;
+        }
         if (column.kind === "date") return value ? <span className={styles.nowrap}>{String(value)}</span> : <span className={styles.muted}>-</span>;
         return value === null || value === undefined || value === "" ? <span className={styles.muted}>-</span> : String(value);
       },
@@ -469,9 +728,10 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
         title: t("该型号"),
         key: "productUsage",
         width: 210,
+        align: "center",
         render: (_value, record) => {
           const text = productUsageText(record);
-          if (!text) return <span className={styles.muted}>-</span>;
+          if (!text) return <Tag color="cyan">{t("在用 / 开发中")}</Tag>;
           return (
             <span className={styles.nowrap}>
               <Tag color="blue">{text}</Tag>
@@ -485,7 +745,8 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
       columns.push({
         title: t("操作"),
         key: "actions",
-        fixed: "right",
+        fixed: isMobile ? undefined : "right",
+        align: "center",
         width: 104,
         render: (_value, record) => (
           <div className={styles.rowActions}>
@@ -509,14 +770,50 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
     return columns;
   })();
 
+  const tableScrollX = useMemo(
+    () => Math.max(900, activeColumns.reduce((sum, column) => sum + (column.width || 120), 0) + 110 + (productFilterId ? 210 : 0)),
+    [activeColumns, productFilterId],
+  );
+
+  const columnSettingsContent = (
+    <div className={styles.columnSettings}>
+      <div className={styles.columnSettingsHeader}>
+        <span>{t("显示列")}</span>
+        <Button type="link" size="small" onClick={resetColumns} style={{ padding: 0, height: "auto" }}>
+          {t("恢复默认")}
+        </Button>
+      </div>
+      <div className={styles.columnSettingsList}>
+        {config.columns.map((column) => (
+          <div key={column.key} className={styles.columnSettingsItem}>
+            <Checkbox
+              checked={visibleKeySet.has(column.key)}
+              disabled={Boolean(column.locked)}
+              onChange={(event) => toggleColumn(column.key, event.target.checked)}
+            >
+              {column.title}
+            </Checkbox>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const viewingProductBases = viewingProduct ? normalizeBases(viewingProduct.commonBases) : [];
+
   return (
     <div className={styles.page}>
-      {/* 栏目名已由顶栏展示，这里只保留条数和新建入口 */}
+      {/* 栏目名已由顶栏展示，这里只保留条数、导出与新建入口 */}
       <div className={styles.pageHeader}>
         <div className={styles.titleGroup}>
           <span className={styles.total}>{t("{n} 条", { n: total })}</span>
         </div>
         <div className={styles.actions}>
+          {resource === "customers" ? (
+            <Button icon={<DownloadOutlined />} href={customersExportHref}>
+              {t("导出 Excel")}
+            </Button>
+          ) : null}
           {canWrite ? <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{config.createLabel}</Button> : null}
         </div>
       </div>
@@ -545,18 +842,25 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
             onChange={(value) => { setDictFilter((prev) => ({ ...prev, [item.key]: value })); setPage(1); }}
           />
         ))}
-        <Tooltip title={t("刷新")}><Button icon={<ReloadOutlined />} aria-label={t("刷新")} onClick={() => void loadRows()} /></Tooltip>
-        {supportsCards ? (
-          <Segmented
-            className={styles.viewSwitch}
-            value={view}
-            onChange={(value) => changeView(value as "list" | "card")}
-            options={[
-              { value: "list", icon: <UnorderedListOutlined />, title: t("列表视图") },
-              { value: "card", icon: <AppstoreOutlined />, title: t("卡片视图") },
-            ]}
-          />
-        ) : null}
+        <div className={styles.toolbarRight}>
+          {!supportsCards || view === "list" ? (
+            <Popover content={columnSettingsContent} trigger="click" placement="bottomRight">
+              <Button icon={<SettingOutlined />}>{t("列设置")}</Button>
+            </Popover>
+          ) : null}
+          <Tooltip title={t("刷新")}><Button icon={<ReloadOutlined />} aria-label={t("刷新")} onClick={() => void loadRows()} /></Tooltip>
+          {supportsCards ? (
+            <Segmented
+              className={styles.viewSwitch}
+              value={view}
+              onChange={(value) => changeView(value as "list" | "card")}
+              options={[
+                { value: "list", icon: <TableOutlined />, label: t("表格"), title: t("列表视图") },
+                { value: "card", icon: <AppstoreOutlined />, label: t("卡片"), title: t("卡片视图") },
+              ]}
+            />
+          ) : null}
+        </div>
       </div>
       {supportsCards && view === "card" ? (
         <section className={styles.cardGrid}>
@@ -582,8 +886,10 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
                 <div className={styles.cardTags}>
                   {category ? <Tag color="blue">{category}</Tag> : null}
                   {industry ? <Tag>{industry}</Tag> : null}
-                  {productFilterId && productUsageText(record)
-                    ? <Tag color="gold">{t("该型号")} {productUsageText(record)}</Tag>
+                  {productFilterId
+                    ? productUsageText(record)
+                      ? <Tag color="gold">{t("该型号")} {productUsageText(record)}</Tag>
+                      : <Tag color="cyan">{t("该型号")} {t("在用 / 开发中")}</Tag>
                     : null}
                 </div>
                 <dl className={styles.cardMeta}>
@@ -592,8 +898,15 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
                   <div><dt>{t("国家 / 地区")}</dt><dd>{location || "-"}</dd></div>
                   <div><dt>{t("跟进人")}</dt><dd>{picText(record) || "-"}</dd></div>
                   <div><dt>{t("负责人")}</dt><dd>{String(record.ownerName || "-")}</dd></div>
+                  <div><dt>{t("最近下单")}</dt><dd>{String(record.latestOrderDate || "-")}</dd></div>
                   <div><dt>{t("最近拜访")}</dt><dd>{String(record.latestVisitDate || "-")}</dd></div>
-                  <div><dt>{t("订单")}</dt><dd>{formatNumber(record.orderCount)}</dd></div>
+                  <div>
+                    <dt>{t("订单数")}</dt>
+                    <dd>
+                      {formatNumber(record.orderCount)}
+                      {Number(record.totalQuantity || 0) > 0 ? ` · ${formatQuantity(record.totalQuantity)} MT` : ""}
+                    </dd>
+                  </div>
                 </dl>
                 {/* 地址不在卡片上出：一行灰字挂在底部太散，完整地址在客户档案页看。
                     搜索仍然照常匹配地址关键词 */}
@@ -612,19 +925,21 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
         <section className={styles.tableFrame}>
           <Table<RowData>
             rowKey="id"
+            bordered
+            size="small"
             loading={loading}
             columns={tableColumns}
             dataSource={rows}
-            sticky
-            scroll={{ x: Math.max(900, config.columns.reduce((sum, column) => sum + (column.width || 120), 0) + 110 + (productFilterId ? 210 : 0)) }}
+            sticky={{ getContainer: getStickyContainer }}
+            scroll={{ x: tableScrollX }}
+            onChange={handleTableChange}
             pagination={{
               current: page,
               pageSize,
               total,
-              showSizeChanger: false,
-              hideOnSinglePage: true,
+              showSizeChanger: true,
+              pageSizeOptions: PAGE_SIZE_OPTIONS,
               showTotal: (value) => t("共 {n} 条", { n: value }),
-              onChange: (nextPage) => setPage(nextPage),
             }}
             locale={{
               emptyText: (
@@ -637,15 +952,23 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
         </section>
       )}
       {/* 卡片视图的分页要自己出，Table 自带的那套用不上 */}
-      {supportsCards && view === "card" && total > pageSize ? (
+      {supportsCards && view === "card" && total > 0 ? (
         <div className={styles.cardPagination}>
           <Pagination
             current={page}
             pageSize={pageSize}
             total={total}
-            showSizeChanger={false}
+            showSizeChanger
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
             showTotal={(value) => t("共 {n} 条", { n: value })}
-            onChange={(nextPage) => setPage(nextPage)}
+            onChange={(nextPage, nextPageSize) => {
+              if (nextPageSize !== pageSize) {
+                setPageSize(nextPageSize);
+                setPage(1);
+              } else {
+                setPage(nextPage);
+              }
+            }}
           />
         </div>
       ) : null}
@@ -665,10 +988,53 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
               { key: "grade", label: t("型号 / 牌号（Grade）"), children: String(viewingProduct.grade || "-") },
               { key: "brand", label: t("品牌"), children: String(viewingProduct.brand || "-") },
               { key: "supplier", label: t("供应商"), children: String(viewingProduct.supplier || "-") },
-              { key: "status", label: t("产品状态"), span: 2, children: <StatusTag value={String(viewingProduct.status || "")} /> },
+              {
+                key: "commonBases",
+                label: t("常供基地"),
+                children: viewingProductBases.length
+                  ? viewingProductBases.map((code) => (
+                    <Tag key={code} color="blue">
+                      {dictLabelOf(lookups.dicts?.production_base, code, locale)}
+                    </Tag>
+                  ))
+                  : "-",
+              },
+              {
+                key: "status",
+                label: t("产品状态"),
+                children: (
+                  <StatusTag
+                    value={String(viewingProduct.status || "")}
+                    label={config.filterOptions?.find((option) => option.value === String(viewingProduct.status || ""))?.label}
+                  />
+                ),
+              },
+              { key: "customerCount", label: t("成交客户"), children: formatNumber(viewingProduct.customerCount) },
+              { key: "orderCount", label: t("订单数"), children: formatNumber(viewingProduct.orderCount) },
+              {
+                key: "totalQuantity",
+                label: t("累计吨数"),
+                children: viewingProduct.totalQuantity !== undefined && viewingProduct.totalQuantity !== null
+                  ? `${formatQuantity(viewingProduct.totalQuantity)} MT`
+                  : "-",
+              },
+              {
+                key: "latestPrice",
+                label: t("最近单价"),
+                children: formatMoney(viewingProduct.latestPrice, viewingProduct.latestCurrency),
+              },
               { key: "application", label: t("产品用途"), children: String(viewingProduct.application || "-"), span: 2 },
               { key: "notes", label: t("备注"), children: String(viewingProduct.notes || "-"), span: 2 },
-              { key: "competitors", label: t("竞争型号对比"), span: 2, children: (viewingProduct.competitors as Array<{ id: number; grade: string; manufacturer: string }> | undefined)?.map((item) => <Tag key={item.id}>{item.grade}{item.manufacturer ? `（${item.manufacturer}）` : ""}</Tag>) },
+              {
+                key: "competitors",
+                label: t("竞争型号对比"),
+                span: 2,
+                children: (viewingProduct.competitors as Array<{ id: number; grade: string; manufacturer: string }> | undefined)?.length
+                  ? (viewingProduct.competitors as Array<{ id: number; grade: string; manufacturer: string }>).map((item) => (
+                    <Tag key={item.id}>{item.grade}{item.manufacturer ? `（${item.manufacturer}）` : ""}</Tag>
+                  ))
+                  : "-",
+              },
             ]} />
             <AttachmentsField label={t("附件")} productId={viewingProduct.id} readOnly />
           </>
@@ -692,7 +1058,7 @@ export function ResourcePage({ resource }: { resource: ResourceKind }) {
             连续编辑多条记录时的残留值改由打开时的 resetFields 处理 */}
         <Form form={form} layout="vertical" requiredMark={true} initialValues={initialValues}>
           <FormValuesReset values={initialValues} />
-          <ResourceFormFields fields={config.fields} lookups={lookups} editing={Boolean(editing)} recordId={editing?.id} />
+          <ResourceFormFields fields={config.fields} lookups={lookups} editing={Boolean(editing)} recordId={editing?.id} onDictCreated={handleDictCreated} />
         </Form>
       </Modal>
     </div>

@@ -35,33 +35,34 @@ function decodeCsv(buffer: Buffer) {
 export const IMPORT_FILE_PATTERN = /\.(xlsx|csv)$/i;
 
 export const orderExcelColumns = [
-  { header: "Order No.", key: "orderNo", width: 20 },
-  { header: "Order Date", key: "orderDate", width: 14 },
-  { header: "Customer", key: "customerName", width: 28 },
-  { header: "Classi", key: "className", width: 12 },
-  { header: "Grade", key: "grade", width: 14 },
-  // 用途是牌号的属性（客户表里是 VLOOKUP 出来的），导入时落到 products.application
-  { header: "Application", key: "application", width: 18 },
-  { header: "Quantity", key: "quantity", width: 12 },
-  { header: "Price", key: "price", width: 14 },
-  { header: "Currency", key: "currency", width: 10 },
-  { header: "Order Nature", key: "orderNature", width: 14 },
-  { header: "Production Base", key: "productionBase", width: 14 },
+  { header: "供应基地", key: "productionBase", width: 12 },
+  { header: "合同性质", key: "currency", width: 11 },
+  { header: "订单性质", key: "orderNature", width: 12 },
   { header: "P.I.C", key: "pic", width: 12 },
-  { header: "Destination", key: "destination", width: 16 },
-  { header: "Terms", key: "tradeTerms", width: 12 },
-  { header: "Payment", key: "paymentMethod", width: 14 },
-  { header: "Shipment Month", key: "shipmentMonth", width: 16 },
-  { header: "LC or TT Date", key: "lcTtDate", width: 16 },
-  { header: "Actual Shipment Date", key: "actualShipmentDate", width: 20 },
-  { header: "Expected Arrival Date", key: "expectedArrivalDate", width: 20 },
-  { header: "Contract No.", key: "contractNo", width: 16 },
-  { header: "INVOICE", key: "invoiceNo", width: 16 },
-  { header: "Status", key: "status", width: 14 },
-  { header: "Remark", key: "notes", width: 20 },
+  { header: "合同日期", key: "orderDate", width: 14 },
+  { header: "客户名称", key: "customerName", width: 28 },
+  { header: "分类", key: "className", width: 10 },
+  { header: "型号", key: "grade", width: 16 },
+  { header: "数量（吨）", key: "quantity", width: 13 },
+  { header: "单价", key: "price", width: 13 },
+  { header: "金额", key: "amount", width: 15 },
+  { header: "港口", key: "destination", width: 16 },
+  { header: "付款条款", key: "tradeTerms", width: 12 },
+  { header: "付款方式", key: "paymentMethod", width: 14 },
+  { header: "付款日期", key: "lcTtDate", width: 14 },
+  { header: "ETD", key: "actualShipmentDate", width: 14 },
+  { header: "ETA", key: "expectedArrivalDate", width: 14 },
+  { header: "合同号码", key: "contractNo", width: 18 },
+  { header: "发票号码", key: "invoiceNo", width: 18 },
+  // 用途/应用方向是牌号的属性（客户表里是 VLOOKUP 出来的），导入时落到 products.application
+  { header: "应用方向", key: "application", width: 20 },
+  { header: "备注", key: "notes", width: 22 },
+  { header: "状态", key: "status", width: 12 },
+  { header: "出货月份", key: "shipmentMonth", width: 12 },
+  { header: "订单编号", key: "orderNo", width: 18 },
 ] as const;
 
-function styleSheet(worksheet: ExcelJS.Worksheet) {
+export function styleSheet(worksheet: ExcelJS.Worksheet) {
   worksheet.views = [{ state: "frozen", ySplit: 1 }];
   // 末列按实际列数算，加减列时不用再回来改这个字母
   worksheet.autoFilter = { from: "A1", to: `${worksheet.getColumn(worksheet.columnCount).letter}1` };
@@ -77,11 +78,14 @@ function styleSheet(worksheet: ExcelJS.Worksheet) {
 
 export function styleOrderSheet(worksheet: ExcelJS.Worksheet) {
   styleSheet(worksheet);
-  worksheet.getColumn("quantity").numFmt = "0.00";
+  worksheet.getColumn("quantity").numFmt = "#,##0.###";
   worksheet.getColumn("price").numFmt = "#,##0.00";
+  if (worksheet.columns.some((col) => col.key === "amount")) {
+    worksheet.getColumn("amount").numFmt = "#,##0.00";
+  }
 }
 
-/** 「(MT)」「（吨）」「USD」这类单位后缀不参与比对：数量(MT) 和 数量、单价 USD 和 单价 是同一列 */
+/** 「(MT)」「（吨）」「USD」「USD/MT」这类单位后缀不参与比对：循环剥除复合单位后缀 */
 const UNIT_SUFFIX = /(mts?|kgs?|tons?|吨|公斤|usd|cny|rmb|krw|hkd|美元|人民币|韩元|港币|元)$/;
 
 export function normalizeHeader(value: unknown) {
@@ -89,8 +93,11 @@ export function normalizeHeader(value: unknown) {
     .trim()
     .toLowerCase()
     .replace(/[\s._/()（）【】[\]{}·、,，;；:：#*+-]/g, "");
-  const stripped = text.replace(UNIT_SUFFIX, "");
-  // 整列就叫「MT」「USD」的，剥完是空的，那就按原样比对
+  let stripped = text;
+  while (UNIT_SUFFIX.test(stripped)) {
+    stripped = stripped.replace(UNIT_SUFFIX, "");
+  }
+  // 整列就叫「MT」「USD」「USD/MT」的，剥完是空的，那就按原样比对
   return stripped || text;
 }
 
@@ -101,28 +108,28 @@ export function normalizeHeader(value: unknown) {
  */
 export const headerAliases: Record<string, string[]> = {
   orderNo: ["orderno", "ordernumber", "order", "sono", "so", "订单编号", "订单号", "订单编码", "单号", "销售单号", "주문번호"],
-  orderDate: ["orderdate", "date", "下单日期", "订单日期", "接单日期", "签约日期", "주문일", "주문일자"],
+  orderDate: ["orderdate", "date", "下单日期", "订单日期", "接单日期", "签约日期", "合同日期", "주문일", "주문일자"],
   customerName: ["customer", "customername", "client", "buyer", "客户", "客户名称", "客户名", "买家", "购买方", "고객", "고객명", "거래처"],
   className: ["classi", "class", "classify", "classification", "category", "productclass", "分类", "产品大类", "大类", "品类", "분류", "제품군"],
   grade: ["grade", "model", "item", "productgrade", "牌号", "型号", "产品牌号", "产品型号", "规格", "그레이드", "제품"],
   // 용도 = 韩语「用途」，客户表里用这一列记这个牌号最终做什么产品
-  application: ["application", "용도", "用途", "enduse", "usage", "产品用途", "最终用途"],
+  application: ["application", "용도", "用途", "enduse", "usage", "产品用途", "最终用途", "应用方向", "应用领域"],
   quantity: ["quantity", "qty", "数量", "订单数量", "quantitymt", "수량"],
   price: ["price", "unitprice", "单价", "价格", "成交单价", "단가"],
-  currency: ["currency", "币种", "货币", "结算币种", "salesmethod", "통화"],
+  currency: ["currency", "币种", "币别", "货币", "结算币种", "合同性质", "salesmethod", "통화"],
   orderNature: ["ordernature", "nature", "订单性质", "订单类型", "业务性质"],
-  productionBase: ["productionbase", "plant", "factory", "生产基地", "工厂", "产地"],
+  productionBase: ["productionbase", "plant", "factory", "生产基地", "供应基地", "供应厂", "基地", "工厂", "产地"],
   // P.I.C = Person In Charge，落成订单上的跟进人（纯文本，不挂系统账号）
   pic: ["pic", "personincharge", "salesrep", "sales", "跟进人", "担当", "业务员", "销售员", "담당자"],
-  destination: ["destination", "port", "portofdestination", "目的地", "目的港", "到货地", "도착지"],
-  tradeTerms: ["terms", "tradeterms", "incoterms", "priceterm", "贸易条款", "贸易术语", "价格条款"],
+  destination: ["destination", "port", "portofdestination", "目的地", "目的港", "目的港口", "港口", "到货地", "도착지"],
+  tradeTerms: ["terms", "tradeterms", "incoterms", "priceterm", "贸易条款", "贸易术语", "价格条款", "付款条款", "贸易方式"],
   paymentMethod: ["payment", "paymentmethod", "paymentterms", "付款方式", "结算方式", "支付方式", "결제조건"],
   shipmentMonth: ["shipmentmonth", "shippingmonth", "出货月份", "船期月份", "交货月份", "출하월"],
-  lcTtDate: ["lcorttdate", "lcttdate", "lcdate", "ttdate", "信用证或电汇日期", "信用证日期", "电汇日期", "收款日期"],
+  lcTtDate: ["lcorttdate", "lcttdate", "lcdate", "ttdate", "信用证或电汇日期", "信用证日期", "电汇日期", "收款日期", "付款日期", "收付款日期"],
   actualShipmentDate: ["actualshipmentdate", "actualshipment", "shipmentdate", "etd", "atd", "实际出货日期", "实际出运日期", "出货日期", "出运日期", "출하일"],
   expectedArrivalDate: ["expectedarrivaldate", "expectedarrival", "arrivaldate", "eta", "预计到港日期", "预计到港", "到港日期", "预计到货日期", "도착예정일"],
-  contractNo: ["contractno", "contract", "contractnumber", "合同号", "合同编号", "계약번호"],
-  invoiceNo: ["invoice", "invoiceno", "invoicenumber", "发票号", "发票编号", "商业发票号"],
+  contractNo: ["contractno", "contract", "contractnumber", "合同号", "合同编号", "合同号码", "계약번호"],
+  invoiceNo: ["invoice", "invoiceno", "invoicenumber", "发票号", "发票编号", "发票号码", "商业发票号"],
   status: ["status", "orderstatus", "状态", "订单状态", "상태"],
   notes: ["remark", "remarks", "note", "notes", "comment", "备注", "说明", "비고"],
 };
@@ -208,6 +215,36 @@ export function buildHeaderMapping(headerTexts: string[]): HeaderMapping {
   });
 
   return { mapping, columnField };
+}
+
+/**
+ * 识别表尾未命名备注列：当 notes 尚未匹配到时，在已识别列之后查找表头为空且数据行包含非空文本的列。
+ * 故意跳过位于已识别列之前的无表头首列（例如业务表左侧偶发的临时标记列）。
+ */
+export function detectTrailingNotesColumn(
+  worksheet: ExcelJS.Worksheet,
+  headerRowNumber: number,
+  headerTexts: string[],
+  mapping: Record<string, number>,
+): number | null {
+  if (mapping.notes) return null;
+  const mappedColumns = Object.values(mapping).filter((column) => column > 0);
+  if (!mappedColumns.length) return null;
+  const lastMappedColumn = Math.max(...mappedColumns);
+  const usedColumns = new Set(mappedColumns);
+  const blankSet = new Set(["n/a", "na", "nan", "-", "无", "无。"]);
+
+  for (let column = lastMappedColumn + 1; column <= headerTexts.length; column += 1) {
+    if (usedColumns.has(column)) continue;
+    if (headerTexts[column - 1]?.trim()) continue;
+    for (let rowNumber = headerRowNumber + 1; rowNumber <= worksheet.rowCount; rowNumber += 1) {
+      const text = cellToText(worksheet.getRow(rowNumber).getCell(column).value);
+      if (text && !blankSet.has(text.toLowerCase())) {
+        return column;
+      }
+    }
+  }
+  return null;
 }
 
 /**

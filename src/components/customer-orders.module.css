@@ -1,0 +1,498 @@
+/* Excel-style Orders sheet, toolbar, summary bar, inline edit, and column settings */
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.headerControls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ---- Two-row compact Excel toolbar ---- */
+.toolbarPanel {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #dfe6f0;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.filterRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.searchInput {
+  flex: 1 1 280px;
+  min-width: 240px;
+  max-width: 400px;
+}
+
+.filterSelect {
+  min-width: 122px;
+  max-width: 200px;
+}
+
+.statusSelect {
+  width: 118px;
+}
+
+.dateRange {
+  width: 228px;
+}
+
+.quickRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e6ebf2;
+}
+
+.quickDivider {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: #dce3ed;
+}
+
+.quickButton {
+  font-size: 12.5px;
+}
+
+.quickRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ---- Live Summary Bar ---- */
+.summaryBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 8px;
+  padding: 8px 14px;
+  border: 1px solid #d7e2ef;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f8fafd 0%, #f2f6fb 100%);
+  font-size: 13px;
+}
+
+.summaryItem {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.summaryLabel {
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+.summaryValue {
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.summaryValueUsd {
+  color: #155e95;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.summaryValueRmb {
+  color: #b45309;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.summaryUnit {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.summaryDivider {
+  width: 1px;
+  height: 14px;
+  background: #cbd5e1;
+}
+
+.summaryStatusGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.summaryStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid #dfe6f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #475569;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.summaryStatusPill b {
+  color: #0f172a;
+  font-weight: 650;
+}
+
+/* ---- Excel Spreadsheet Table Frame ---- */
+/* Use overflow-x: clip instead of overflow: hidden so <Table sticky /> sticks cleanly */
+.excelFrame {
+  border: 1px solid #cfd8e4;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  overflow-x: clip;
+}
+
+.excelFrame :global(.ant-table) {
+  font-size: 13px;
+  border-radius: 8px;
+}
+
+.excelFrame :global(.ant-table-container) {
+  border-start-start-radius: 7px;
+  border-start-end-radius: 7px;
+}
+
+.excelFrame :global(.ant-table-thead > tr > th) {
+  padding: 7px 8px !important;
+  background: #f1f5f9 !important;
+  color: #334155 !important;
+  font-size: 12.5px;
+  font-weight: 650;
+  border-bottom: 1px solid #cbd5e1 !important;
+  border-inline-end: 1px solid #dce3ed !important;
+  white-space: nowrap;
+}
+
+.excelFrame :global(.ant-table-thead > tr > th::before) {
+  display: none !important;
+}
+
+.excelFrame :global(.ant-table-tbody > tr.ant-table-row > td),
+.excelFrame :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell-fix) {
+  padding: 5px 8px !important;
+  background: #ffffff;
+  border-bottom: 1px solid #e6ebf2 !important;
+  border-inline-end: 1px solid #e6ebf2 !important;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
+/* Crisp separation between scrolled columns and pinned right-end actions column (AntD v6) */
+.excelFrame :global(.ant-table-thead > tr > th.ant-table-cell-fix-end),
+.excelFrame :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell-fix-end) {
+  border-inline-start: 1px solid #dce3ec !important;
+}
+
+/* Zebra striping (including AntD v6 fixed columns) */
+.excelFrame :global(.ant-table-tbody > tr.ant-table-row:nth-child(even) > td),
+.excelFrame :global(.ant-table-tbody > tr.ant-table-row:nth-child(even) > td.ant-table-cell-fix) {
+  background: #fafbfd;
+}
+
+/* Crisp hover row highlight across fixed and scrolling columns */
+.excelFrame :global(.ant-table-tbody > tr.ant-table-row:hover > td),
+.excelFrame :global(.ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix) {
+  background: #eaf3fc !important;
+}
+
+/* Compact tags inside spreadsheet cells */
+.excelFrame :global(.ant-tag) {
+  margin-inline-end: 0;
+  padding-inline: 6px;
+  font-size: 12px;
+  line-height: 19px;
+}
+
+/* Explicit cell alignment classes (strong specificity overrides any legacy global centering) */
+.excelFrame :global(.ant-table-thead > tr > th).cellLeft,
+.excelFrame :global(.ant-table-tbody > tr > td).cellLeft {
+  text-align: left !important;
+}
+
+.excelFrame :global(.ant-table-thead > tr > th).cellLeft :global(.ant-table-column-sorters) {
+  justify-content: flex-start !important;
+}
+
+.excelFrame :global(.ant-table-thead > tr > th).cellRight,
+.excelFrame :global(.ant-table-tbody > tr > td).cellRight {
+  text-align: right !important;
+}
+
+.excelFrame :global(.ant-table-thead > tr > th).cellRight :global(.ant-table-column-sorters) {
+  justify-content: flex-end !important;
+}
+
+.excelFrame :global(.ant-table-thead > tr > th).cellCenter,
+.excelFrame :global(.ant-table-tbody > tr > td).cellCenter {
+  text-align: center !important;
+}
+
+.excelFrame :global(.ant-table-thead > tr > th).cellCenter :global(.ant-table-column-sorters) {
+  justify-content: center !important;
+}
+
+.excelFrame :global(.ant-table-pagination.ant-pagination) {
+  margin: 10px 14px !important;
+}
+
+.excelFrame :global(.ant-table-placeholder .ant-table-cell) {
+  border-bottom: none !important;
+}
+
+.excelFrame :global(.ant-table-placeholder .ant-empty) {
+  position: sticky;
+  left: 0;
+  margin: 24px auto;
+}
+
+/* Contract group parent & child rows */
+.groupRow > td,
+.groupRow > td:global(.ant-table-cell-fix) {
+  background: #edf5fc !important;
+  font-weight: 600;
+}
+
+.groupRow:hover > td,
+.groupRow:hover > td:global(.ant-table-cell-fix) {
+  background: #e1eef9 !important;
+}
+
+.childRow > td,
+.childRow > td:global(.ant-table-cell-fix) {
+  background: #fcfdff !important;
+}
+
+/* ---- Cell typography & badges ---- */
+.numCell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.numBold {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dateCell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #334155;
+}
+
+.customerLink {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  color: #1769aa;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.excelFrame :global(.ant-table-cell-with-append) .customerLink {
+  max-width: calc(100% - 28px);
+}
+
+.customerLink:hover {
+  text-decoration: underline;
+}
+
+.gradeTrigger {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  color: #172033;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.gradeTrigger:hover {
+  color: #1769aa;
+  text-decoration: underline;
+}
+
+.contractCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.contractCode {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batchBadge {
+  flex-shrink: 0;
+  font-size: 11px !important;
+  line-height: 17px !important;
+  padding-inline: 5px !important;
+}
+
+.progressHint {
+  color: #475569;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* ---- Excel-like Inline Quick Edit ---- */
+.editableTrigger {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 24px;
+  padding: 1px 4px;
+  margin: -1px -4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.editableTrigger:hover {
+  background: rgba(23, 105, 170, 0.08);
+  border-color: rgba(23, 105, 170, 0.32);
+}
+
+.editableCenter {
+  justify-content: center;
+}
+
+.editableLeft {
+  justify-content: space-between;
+}
+
+.editableValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editCue {
+  flex-shrink: 0;
+  color: #1769aa;
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.editableTrigger:hover .editCue {
+  opacity: 0.85;
+}
+
+.inlineEditor {
+  width: 100%;
+}
+
+.inlineEditor :global(.ant-input),
+.inlineEditor :global(.ant-picker),
+.inlineEditor :global(.ant-select-selector) {
+  min-height: 24px !important;
+  height: 24px !important;
+  font-size: 12.5px !important;
+}
+
+.inlineEditor :global(.ant-picker) {
+  width: 100%;
+  padding: 0 6px !important;
+}
+
+.inlineEditor :global(.ant-select) {
+  width: 100%;
+}
+
+/* ---- Column Settings Popover ---- */
+.colPopover {
+  width: 300px;
+}
+
+.colPopoverHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e6ebf2;
+}
+
+.colPopoverTitle {
+  color: #172033;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.colGroupLabel {
+  margin: 8px 0 6px;
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.colCheckGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.colCheckGrid :global(.ant-checkbox-wrapper) {
+  margin-inline-start: 0;
+  font-size: 12.5px;
+}
+
+@media (max-width: 720px) {
+  .searchInput,
+  .filterSelect,
+  .statusSelect,
+  .dateRange {
+    width: 100%;
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+
+  .quickRight,
+  .summaryStatusGroup {
+    margin-left: 0;
+  }
+}

@@ -83,67 +83,137 @@
 
 .tableFrame {
   min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  /* 用 clip 而不是 hidden，让表格 sticky 表头能在外层内容滚动区吸顶同时保留圆角裁剪 */
+  overflow: clip;
+  border: 1px solid #dce3ec;
+  border-radius: 8px;
   background: #fff;
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
 }
 
-/* ---- 表格观感优化：表头、行高、悬浮、斑马纹、单元格边框 ---- */
+/* ---- 类 Excel 表格观感：紧凑单元格、细网格线、等宽数字、吸顶表头、浅斑马纹与悬浮高亮 ---- */
 .tableFrame :global(.ant-table) {
-  font-size: 13.5px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
 }
 
-/* 表头：浅灰底 + 更沉的字色，和内容区拉开层次；去掉列间那根竖分隔线 */
+.tableFrame :global(.ant-table-bordered > .ant-table-container) {
+  border-inline-start: none !important;
+  border-top: none !important;
+}
+
+.tableFrame :global(.ant-table-sticky-holder) {
+  z-index: 4;
+  background: #f4f6fa;
+  box-shadow: 0 1px 0 #dce3ec;
+}
+
 .tableFrame :global(.ant-table-thead > tr > th) {
-  background: #f7f9fc;
-  color: #475467;
-  font-weight: 650;
-  border-bottom: 1px solid #e7ecf3;
-  padding-top: 11px;
-  padding-bottom: 11px;
-  /* 表头一律单行：列宽由 columns 里的 width 保证够宽，见各表列定义 */
+  background: #f4f6fa !important;
+  color: #344054;
+  font-weight: 600;
+  font-size: 12.5px;
+  padding: 8px 10px !important;
+  border-bottom: 1px solid #dce3ec !important;
+  border-inline-end: 1px solid #e2e8f0 !important;
+  /* 表头一律单行：列宽由 columns 里的 width 保证够宽 */
   white-space: nowrap;
+}
+
+.tableFrame :global(.ant-table-thead > tr > th.ant-table-column-sort) {
+  background: #eaf1f8 !important;
+}
+
+.tableFrame :global(.ant-table-thead > tr > th:last-child) {
+  border-inline-end: none !important;
 }
 
 .tableFrame :global(.ant-table-thead > tr > th::before) {
   display: none !important;
 }
 
-/* 行：更从容的行高 + 更淡的分隔线 */
-.tableFrame :global(.ant-table-tbody > tr > td) {
-  padding-top: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #f0f3f7;
+/* 仅作用于数据行（避开 antd 内部用于测宽的 .ant-table-measure-row 与空状态行） */
+.tableFrame :global(.ant-table-tbody > tr.ant-table-row > td) {
+  padding: 7px 10px !important;
+  border-bottom: 1px solid #e6ebf2 !important;
+  border-inline-end: 1px solid #e6ebf2 !important;
+  background: #ffffff;
 }
 
-/* 斑马纹：偶数行极浅底，长表纵向扫读不串行 */
-.tableFrame :global(.ant-table-tbody > tr:nth-child(even) > td) {
-  background: #fcfdfe;
+.tableFrame :global(.ant-table-tbody > tr.ant-table-row > td:last-child) {
+  border-inline-end: none !important;
 }
 
-/* 悬浮整行高亮，压过斑马纹 */
-.tableFrame :global(.ant-table-tbody > tr:hover > td) {
-  background: #eef4fb !important;
+/* 右侧固定操作列左侧加清晰分隔线，避免横向滚动时正文贴住操作图标 */
+.tableFrame :global(.ant-table-thead > tr > th.ant-table-cell-fix-end),
+.tableFrame :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell-fix-end) {
+  border-inline-start: 1px solid #dce3ec !important;
 }
 
-/* 最后一行去掉底边线，贴合圆角边框 */
-.tableFrame :global(.ant-table-tbody > tr:last-child > td) {
-  border-bottom: none;
+/* 斑马纹：偶数行极浅灰蓝，长表横向扫读不串行（含固定列） */
+.tableFrame :global(.ant-table-tbody > tr.ant-table-row:nth-child(even) > td) {
+  background: #fafbfd;
 }
 
-/* 分页条居中到表格正下方（antd 默认右对齐，特异性需压过组件样式） */
+/* 排序激活列轻微着色 */
+.tableFrame :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-column-sort) {
+  background: #f5f9fd;
+}
+
+/* 悬浮整行柔和蓝高亮，压过斑马纹与固定列背景 */
+.tableFrame :global(.ant-table-tbody > tr.ant-table-row:hover > td),
+.tableFrame :global(.ant-table-tbody > tr.ant-table-row.ant-table-row-hover > td) {
+  background: #eef5fc !important;
+}
+
+/* 空状态行保持干净白底与无多余网格线 */
+.tableFrame :global(.ant-table-tbody > tr.ant-table-placeholder > td),
+.tableFrame :global(.ant-table-tbody > tr.ant-table-placeholder:hover > td) {
+  padding: 28px 16px !important;
+  border-bottom: none !important;
+  border-inline-end: none !important;
+  background: #ffffff !important;
+}
+
+/* 紧凑表格内的标签微调，避免撑高行距 */
+.tableFrame :global(.ant-tag) {
+  margin-inline-end: 3px;
+  padding-inline: 6px;
+  font-size: 12px;
+  line-height: 19px;
+}
+
+.tableFrame :global(.ant-tag:last-child) {
+  margin-inline-end: 0;
+}
+
+/* 产品型号链接按钮贴合单元格左边缘，不带大按钮默认内边距 */
+.tableFrame :global(.ant-btn-link).primaryCell {
+  height: auto;
+  padding: 0;
+  line-height: 1.45;
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* 分页栏：底部浅底分隔条，右侧对齐并兼容页大小切换 */
 .tableFrame :global(.ant-table-wrapper .ant-pagination) {
-  justify-content: center;
-  margin-top: 16px;
-  margin-bottom: 4px;
+  margin: 0 !important;
+  padding: 10px 14px;
+  border-top: 1px solid #e6ebf2;
+  background: #fafbfd;
+  justify-content: flex-end;
 }
 
 .primaryCell {
   color: #1769aa;
   font-weight: 600;
   cursor: pointer;
+}
+
+.primaryCell:hover {
+  text-decoration: underline;
 }
 
 .primaryCellStatic {
@@ -197,7 +267,59 @@
   margin-inline-end: 2px;
 }
 
-/* 操作列是 flex 按钮组，表格整体居中后这里也跟着居中 */
+/* 常供基地标签：居中紧凑排布 */
+.bases {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.bases :global(.ant-tag) {
+  margin-inline-end: 0;
+}
+
+.toolbarRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.columnSettings {
+  width: 210px;
+}
+
+.columnSettingsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #edf1f7;
+  font-size: 13px;
+  font-weight: 600;
+  color: #344054;
+}
+
+.columnSettingsList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.columnSettingsItem {
+  display: flex;
+  align-items: center;
+}
+
+/* 操作列居中 */
 .rowActions {
   display: flex;
   justify-content: center;
@@ -312,7 +434,7 @@
 
 /* ---- 客户卡片视图 ---- */
 .viewSwitch {
-  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .cardGrid {
@@ -423,8 +545,10 @@
 }
 
 @media (max-width: 640px) {
-  .viewSwitch {
+  .toolbarRight {
     margin-left: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
   }
 
   .cardGrid {

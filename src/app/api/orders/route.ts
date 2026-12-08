@@ -6,6 +6,33 @@ import { assertCustomerAccess, customerCanEdit } from "@/lib/permissions";
 import { finalizeSequentialCode, sequentialPlaceholder, whereSql } from "@/lib/query";
 import { orderSchema } from "@/lib/validation";
 
+const ORDER_SORT_COLUMNS: Record<string, string> = {
+  orderDate: "ord.order_date",
+  quantity: "ord.quantity",
+  price: "ord.price",
+  amount: "(ord.quantity * ord.price)",
+  lcTtDate: "NULLIF(ord.lc_tt_date, '')",
+  actualShipmentDate: "NULLIF(ord.actual_shipment_date, '')",
+  expectedArrivalDate: "NULLIF(ord.expected_arrival_date, '')",
+  customerName: "c.name",
+  contractNo: "NULLIF(ord.contract_no, '')",
+  productionBase: "NULLIF(ord.production_base, '')",
+  status: "ord.status",
+};
+
+function orderByFrom(searchParams: URLSearchParams) {
+  const sortBy = searchParams.get("sortBy") || "";
+  const column = ORDER_SORT_COLUMNS[sortBy];
+  if (!column) return "ord.order_date DESC, ord.id DESC";
+  const direction = searchParams.get("sortOrder")?.toLowerCase() === "asc" ? "ASC" : "DESC";
+  return `${column} ${direction} NULLS LAST, ord.id DESC`;
+}
+
+function roundDecimal(value: unknown, digits = 4) {
+  const factor = 10 ** digits;
+  return Math.round(Number(value || 0) * factor) / factor;
+}
+
 export async function GET(request: Request) {
   try {
     const user = await requireApiUser();
@@ -13,6 +40,7 @@ export async function GET(request: Request) {
     const { page, pageSize, offset } = paginationFrom(searchParams);
     const { conditions, params } = buildOrderFilters(searchParams, user);
     const where = whereSql(conditions);
+    const orderBy = orderByFrom(searchParams);
     const db = getDb();
     const edit = customerCanEdit(user, "c");
     const joins = "FROM orders ord JOIN customers c ON c.id = ord.customer_id JOIN products p ON p.id = ord.product_id";
@@ -21,6 +49,7 @@ export async function GET(request: Request) {
       SELECT ord.id, ord.order_no AS orderNo, ord.order_date AS orderDate,
         ord.customer_id AS customerId, c.name AS customerName,
         ord.product_id AS productId, p.class_name AS className, p.grade,
+        p.application AS application,
         ord.quantity, ord.price, ord.quantity * ord.price AS amount, ord.currency,
         ord.order_nature AS orderNature, ord.production_base AS productionBase, ord.pic, ord.destination,
         ord.trade_terms AS tradeTerms, ord.payment_method AS paymentMethod,
@@ -33,14 +62,41 @@ export async function GET(request: Request) {
         ${edit.sql} AS canEdit
       ${joins} JOIN users owner ON owner.id = ord.owner_id
       ${where}
-      ORDER BY ord.order_date DESC, ord.id DESC LIMIT ? OFFSET ?
+      ORDER BY ${orderBy} LIMIT ? OFFSET ?
     `).all(...edit.params, ...params, pageSize, offset));
-    // 履约概要按当前筛选口径统计全量，不受分页影响
+    // 履约概要与汇总按当前筛选口径统计全量，不受分页影响
     const statusRows = (await db
       .prepare(`SELECT ord.status AS status, COUNT(*) AS count ${joins} ${where} GROUP BY ord.status`)
       .all(...params)) as Array<{ status: string; count: number }>;
     const statusCounts = Object.fromEntries(statusRows.map((row) => [row.status, row.count]));
-    return ok(rows, { page, pageSize, total, statusCounts });
+    const currencyRows = (await db
+      .prepare(`
+        SELECT ord.currency AS currency,
+          COUNT(*) AS count,
+          COALESCE(SUM(ord.quantity), 0) AS quantity,
+          COALESCE(SUM(ord.quantity * COALESCE(ord.price, 0)), 0) AS amount
+        ${joins} ${where}
+        GROUP BY ord.currency
+        ORDER BY CASE ord.currency WHEN 'USD' THEN 1 WHEN 'CNY' THEN 2 ELSE 3 END, ord.currency
+      `)
+      .all(...params)) as Array<{ currency: string; count: number; quantity: number; amount: number }>;
+    const amountByCurrency = currencyRows.map((row) => ({
+      currency: row.currency,
+      count: Number(row.count || 0),
+      quantity: roundDecimal(row.quantity, 3),
+      amount: roundDecimal(row.amount, 4),
+    }));
+    const totalQuantity = roundDecimal(
+      currencyRows.reduce((sum, row) => sum + Number(row.quantity || 0), 0),
+      3,
+    );
+    return ok(rows, {
+      page,
+      pageSize,
+      total,
+      statusCounts,
+      summary: { totalQuantity, amountByCurrency },
+    });
   } catch (error) {
     return handleApiError(error);
   }

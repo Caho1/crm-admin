@@ -290,6 +290,7 @@ export function seedDatabase(db: Database.Database) {
       ["production_base", "LCC", "LCC", "LCC", "LCC", 20],
       ["production_base", "TITAN", "TITAN", "TITAN", "TITAN", 30],
       ["production_base", "LDPC", "LDPC", "LDPC", "LDPC", 40],
+      ["production_base", "H&L", "H&L", "H&L", "H&L", 50],
     ];
     for (const item of defaultDicts) insertDict.run(...item);
 

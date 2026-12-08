@@ -7,6 +7,40 @@ import { whereSql } from "@/lib/query";
 
 export const runtime = "nodejs";
 
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  planned: "待确认",
+  confirmed: "待出货",
+  shipped: "已出货",
+  arrived: "已到港",
+  cancelled: "已取消",
+};
+
+type ExportOrderRow = {
+  orderNo: string;
+  orderDate: string;
+  customerName: string;
+  className: string;
+  grade: string;
+  application: string;
+  quantity: number;
+  price: number | null;
+  currency: string;
+  orderNature: string;
+  productionBase: string;
+  pic: string;
+  destination: string;
+  tradeTerms: string;
+  paymentMethod: string;
+  shipmentMonth: string | null;
+  lcTtDate: string | null;
+  actualShipmentDate: string | null;
+  expectedArrivalDate: string | null;
+  contractNo: string;
+  invoiceNo: string;
+  status: string;
+  notes: string;
+};
+
 export async function GET(request: Request) {
   try {
     const user = await requireApiUser();
@@ -25,11 +59,21 @@ export async function GET(request: Request) {
       FROM orders ord JOIN customers c ON c.id = ord.customer_id
       JOIN products p ON p.id = ord.product_id
       ${whereSql(conditions)} ORDER BY ord.order_date DESC, ord.id DESC
-    `).all(...params));
+    `).all(...params)) as ExportOrderRow[];
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet("订单出货到港");
     worksheet.columns = [...orderExcelColumns];
-    for (const row of rows) worksheet.addRow(row);
+    for (const row of rows) {
+      const amount = row.price !== null && row.price !== undefined
+        ? Number((Number(row.quantity) * Number(row.price)).toFixed(2))
+        : null;
+      worksheet.addRow({
+        ...row,
+        currency: row.currency === "CNY" ? "RMB" : row.currency,
+        amount,
+        status: ORDER_STATUS_LABELS[row.status] ?? row.status,
+      });
+    }
     styleOrderSheet(worksheet);
     const buffer = await workbook.xlsx.writeBuffer();
     return new Response(new Uint8Array(buffer), {

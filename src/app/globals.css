@@ -49,37 +49,30 @@ a {
   text-decoration: none;
 }
 
-/* 所有表格统一：表头文字居中，正文单元格保持各自的对齐（金额 / 数量仍右对齐）。
-   column.align 会给右对齐列的表头挂行内 style，这里必须 !important 才能盖过 */
-.ant-table-wrapper .ant-table-thead > tr > th {
-  color: #475467;
+/* 全局表格采用类 Excel 的自然对齐与清爽边框：
+   表头和正文单元格遵循 Ant Design 各列的 column.align（默认文本左对齐，
+   数值/金额右对齐，标签/日期/操作居中） */
+.ant-table-wrapper .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-thead > tr > td {
+  color: #344054;
   font-weight: 600;
-  background: #f8fafc;
-  text-align: center !important;
-}
-
-/* 固定列的表头由内层容器排版，单独居中一次 */
-.ant-table-wrapper .ant-table-thead > tr > th .ant-table-column-sorters,
-.ant-table-wrapper .ant-table-thead > tr > th .ant-table-filter-column {
-  justify-content: center;
-}
-
-/* 正文单元格跟着表头一起居中，整列上下对齐成一条；
-   金额 / 数量列由 column.align 挂的行内 right 同样需要 !important 覆盖 */
-.ant-table-wrapper .ant-table-tbody > tr > td {
-  text-align: center !important;
-}
-
-/* 个别列不跟着居中：产品列是「大类标签 + 牌号」，牌号长短不一，
-   居中会让每行的起始位置参差，改成整列左对齐（表头一起左对齐才不别扭）。
-   要压过上面两条 !important，选择器得比它们更具体 */
-.ant-table-wrapper .ant-table-thead > tr > th.crm-cell-left,
-.ant-table-wrapper .ant-table-tbody > tr > td.crm-cell-left {
-  text-align: left !important;
+  background: #f4f6fa;
+  border-color: #e2e8f0;
 }
 
 .ant-table-wrapper .ant-table-cell {
   vertical-align: middle;
+}
+
+.ant-table-wrapper .ant-table-bordered .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-bordered .ant-table-tbody > tr > td {
+  border-inline-end-color: #e6ebf2;
+}
+
+/* 保留 crm-cell-left 兼容显式左对齐列 */
+.ant-table-wrapper .ant-table-thead > tr > th.crm-cell-left,
+.ant-table-wrapper .ant-table-tbody > tr > td.crm-cell-left {
+  text-align: left !important;
 }
 
 .ant-modal-root .ant-modal {

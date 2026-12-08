@@ -23,6 +23,11 @@ type PreviewRow = {
   fixableByCreate: boolean;
 };
 type ProductRef = { className: string; grade: string };
+type ImportWarning = {
+  row?: number;
+  type: string;
+  message: string;
+};
 type ImportResult = {
   valid: boolean;
   totalRows?: number;
@@ -31,6 +36,8 @@ type ImportResult = {
   updateCount?: number;
   imported?: number;
   errors: Array<{ row: number; message: string }>;
+  /** 非阻塞数据质量提醒（如分类不一致、币种单价异常、相似客户名、重复行），不影响勾选与导入 */
+  warnings?: ImportWarning[];
   /** 上传文件自己的表头，弹窗按它动态出列 */
   headers?: string[];
   preview?: PreviewRow[];
@@ -109,6 +116,7 @@ function ImportPanel({ config }: { config: PanelConfig }) {
   // 预检表格里勾选要导入的 Excel 行号，默认全选
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [warningsExpanded, setWarningsExpanded] = useState(false);
   // 列对应：mappingStep 有值时弹窗打开；确认后的结果存进 mapping / headerRow，
   // 之后的预检与确认导入都带着它们发，后端才不会又去猜一遍
   const [mappingStep, setMappingStep] = useState<MappingPayload | null>(null);
@@ -124,6 +132,7 @@ function ImportPanel({ config }: { config: PanelConfig }) {
     setMappingStep(null);
     setMapping(null);
     setHeaderRow(null);
+    setWarningsExpanded(false);
   };
 
   // 一行能不能导：表里的客户/产品系统中还没有时一律自动新建，
@@ -175,6 +184,7 @@ function ImportPanel({ config }: { config: PanelConfig }) {
         return;
       }
       setResult(payload.data);
+      setWarningsExpanded(false);
       if (commit) {
         if (payload.data.valid) {
           message.success(t("新增 {created} 条，更新 {updated} 条", { created: payload.data.createCount ?? 0, updated: payload.data.updateCount ?? 0 }));
@@ -200,9 +210,14 @@ function ImportPanel({ config }: { config: PanelConfig }) {
 
   const done = result?.imported !== undefined;
   const previewRows = result?.preview ?? [];
+  const warnings = result?.warnings ?? [];
   const duplicateCount = previewRows.filter((row) => row.duplicate).length;
   const missingCustomerCount = result?.missingCustomers?.length ?? 0;
   const missingProductCount = result?.missingProducts?.length ?? 0;
+  const compactWarningLimit = 3;
+  const visibleWarnings = warnings.length > compactWarningLimit
+    ? (warningsExpanded ? warnings : warnings.slice(0, compactWarningLimit))
+    : (warningsExpanded ? [] : warnings);
   // 可导入行数按前端口径重算：缺客户/产品会自动新建，这类行不算错误，
   // 而接口返回的 validCount 是「当前库里已经能对上」的行数，会把它们算成不可导入
   const importableCount = previewRows.filter((row) => !row.error || row.fixableByCreate).length;
@@ -307,6 +322,9 @@ function ImportPanel({ config }: { config: PanelConfig }) {
                 ) : null}
                 {duplicateCount ? (
                   <Tag color="red">{t("{label}重复 {n} 行", { label: config.duplicateLabel, n: duplicateCount })}</Tag>
+                ) : null}
+                {warnings.length ? (
+                  <Tag color="orange">{t("数据提醒 {n} 项", { n: warnings.length })}</Tag>
                 ) : null}
               </div>
             ) : null}
@@ -466,6 +484,9 @@ function ImportPanel({ config }: { config: PanelConfig }) {
           {duplicateCount ? (
             <Tag color="red">{t("{label}重复 {n} 行", { label: config.duplicateLabel, n: duplicateCount })}</Tag>
           ) : null}
+          {warnings.length ? (
+            <Tag color="orange">{t("数据提醒 {n} 项", { n: warnings.length })}</Tag>
+          ) : null}
           <span className={styles.selectedHint}>{t("已勾选 {n} 行导入", { n: selectedRows.length })}</span>
           {/* 表里的客户/产品系统中没有就直接建，不再让用户确认 —— 这里只把会建多少告诉他 */}
           {missingCustomerCount || missingProductCount ? (
@@ -474,6 +495,43 @@ function ImportPanel({ config }: { config: PanelConfig }) {
             </span>
           ) : null}
         </div>
+        {warnings.length ? (
+          <Alert
+            type="warning"
+            showIcon
+            className={styles.warningAlert}
+            title={t("发现 {n} 条数据提醒（不阻塞导入，请按需核对）", { n: warnings.length })}
+            action={(
+              <Button
+                size="small"
+                type="link"
+                className={styles.warningToggle}
+                onClick={() => setWarningsExpanded((prev) => !prev)}
+              >
+                {warnings.length > compactWarningLimit
+                  ? (warningsExpanded ? t("收起") : t("展开全部（{n}）", { n: warnings.length }))
+                  : (warningsExpanded ? t("查看详情") : t("收起"))}
+              </Button>
+            )}
+            description={visibleWarnings.length ? (
+              <div className={styles.warningBody}>
+                <ul className={styles.warningList}>
+                  {visibleWarnings.map((warning, index) => (
+                    <li key={`${warning.type}-${warning.row ?? "all"}-${index}`} className={styles.warningItem}>
+                      {warning.row ? <Tag className={styles.warningRowTag}>{t("第 {row} 行", { row: warning.row })}</Tag> : null}
+                      <span>{warning.message}</span>
+                    </li>
+                  ))}
+                </ul>
+                {warnings.length > compactWarningLimit && !warningsExpanded ? (
+                  <div className={styles.warningMore}>
+                    {t("其余 {n} 条提醒已折叠，可点击展开查看", { n: warnings.length - compactWarningLimit })}
+                  </div>
+                ) : null}
+              </div>
+            ) : undefined}
+          />
+        ) : null}
         <Table<PreviewRow>
           rowKey={(row) => String(row.row)}
           size="small"

@@ -12,25 +12,29 @@ export async function GET() {
     worksheet.columns = [...orderExcelColumns];
     worksheet.addRow({
       // 订单编号留空做示范：导入时会自动落成这条订单的编号
+      productionBase: "LCC",
+      currency: "USD",
+      orderNature: "成熟",
+      pic: "刘晖",
       orderDate: "2026-07-01",
       customerName: "BEST GAIN",
       className: "PP",
       grade: "H1500",
       quantity: 24,
       price: 1230,
-      currency: "USD",
-      orderNature: "成熟",
-      productionBase: "LCC",
+      amount: 29520,
       destination: "HONGKONG",
       tradeTerms: "CFR",
       paymentMethod: "TT AD",
-      shipmentMonth: "2026-07",
       lcTtDate: "2026-06-10",
       actualShipmentDate: "2026-07-09",
       expectedArrivalDate: "2026-07-19",
       contractNo: "20971598",
       invoiceNo: "40279319",
-      status: "shipped",
+      application: "HOMO 사출",
+      notes: "南通基地",
+      status: "已出货",
+      shipmentMonth: "2026-07",
     });
     styleOrderSheet(worksheet);
     const buffer = await workbook.xlsx.writeBuffer();

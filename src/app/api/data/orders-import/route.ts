@@ -12,6 +12,7 @@ import {
   cellToText,
   cellValue,
   detectHeaderRow,
+  detectTrailingNotesColumn,
   headerAliases,
   parseExcelDate,
   parseExcelNumber,
@@ -74,9 +75,16 @@ type PreviewRow = {
   fixableByCreate: boolean;
 };
 
+type ImportWarning = {
+  row?: number;
+  type: string;
+  message: string;
+};
+
 type ParsedOrders = {
   validRows: ImportedOrder[];
   errors: Array<{ row: number; message: string }>;
+  warnings: ImportWarning[];
   missingCustomers: string[];
   missingProducts: ProductRef[];
   /** 预检弹窗按「文件原样」展示用：表头 + 每行原始单元格 */
@@ -112,27 +120,221 @@ function parseStatus(value: unknown) {
   return mapped ? { status: mapped, invalid: null } : { status: null as string | null, invalid: text };
 }
 
-/** 可选文本列：留空返回 null，代表这一列不参与写入 */
-function optionalText(value: unknown) {
-  const text = String(value ?? "").trim();
-  return text || null;
-}
-
-// 「N/A」「-」等占位符表示确实没有这个日期，不是格式错误，按空值处理
-const BLANK_TOKENS = new Set(["n/a", "na", "-", "无", "无。", "无日期"]);
+// 「N/A」「NaN」「-」等占位符表示确实没有值，不是格式错误，按空值处理
+const BLANK_TOKENS = new Set(["n/a", "na", "nan", "-", "无", "无。", "无日期"]);
 function isBlankToken(value: unknown) {
   const text = String(value ?? "").trim();
   return !text || BLANK_TOKENS.has(text.toLowerCase());
 }
 
-// Sales Method 列在这批业务数据里就是币种（USD 现汇销售 / RMB 人民币采购），
-// 直接落到订单的 currency 字段；RMB 换算成系统统一使用的 ISO 代码 CNY
+// 普通文本列的表格占位符（不吞掉 "NA" 以免误伤人名/代码缩写）
+const TEXT_PLACEHOLDERS = new Set(["nan", "n/a", "-", "无", "无。"]);
+
+/** 可选文本列：留空或占位符返回 null，代表这一列不参与写入 */
+function optionalText(value: unknown, useAllBlankTokens = false) {
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+  if (useAllBlankTokens ? BLANK_TOKENS.has(lower) : TEXT_PLACEHOLDERS.has(lower)) return null;
+  return text;
+}
+
+// 业务表里「合同性质 / Sales Method」即结算币种（USD / RMB），统一换算为系统 ISO 代码（RMB → CNY）
 const CURRENCY_ALIASES: Record<string, string> = { RMB: "CNY", "人民币": "CNY" };
 function parseCurrency(value: unknown) {
   const text = String(value ?? "").trim();
-  if (!text) return null;
+  if (!text || BLANK_TOKENS.has(text.toLowerCase())) return null;
   const upper = text.toUpperCase();
   return CURRENCY_ALIASES[upper] ?? CURRENCY_ALIASES[text] ?? upper;
+}
+
+function todayInUtc8() {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/** 留空状态时的智能推断：已到港 → 已出货 → 待出货（已付款）→ 待确认 */
+function inferOrderStatus(
+  row: Pick<ImportedOrder, "expectedArrivalDate" | "actualShipmentDate" | "lcTtDate">,
+  today = todayInUtc8(),
+) {
+  if (row.expectedArrivalDate && row.expectedArrivalDate <= today) return "arrived";
+  if (row.actualShipmentDate) return "shipped";
+  if (row.lcTtDate) return "confirmed";
+  return "planned";
+}
+
+type InspectedRow = {
+  rowNumber: number;
+  customerName: string;
+  className: string;
+  grade: string;
+  quantity: number | null;
+  price: number | null;
+  currency: string | null;
+  isUpdate: boolean;
+  contractNo: string | null;
+  invoiceNo: string | null;
+};
+
+function normalizeCustomerKey(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/**
+ * 非阻塞数据质量提醒：覆盖全文件行（含仅缺客户/产品、待自动新建的行），
+ * 仅做人工核对提示，不拦截导入。
+ */
+function collectImportWarnings(
+  rows: InspectedRow[],
+  dbProducts: Array<{ className: string; grade: string }>,
+  dbCustomerNames: string[],
+): ImportWarning[] {
+  const warnings: ImportWarning[] = [];
+
+  // 1. 同一型号（grade）对应多个不同分类（className），例如 LD vs LDPE（文件内或与库内冲突）
+  const gradeClasses = new Map<
+    string,
+    {
+      grade: string;
+      classes: Map<string, { label: string; rows: number[]; inDb: boolean }>;
+    }
+  >();
+  for (const row of rows) {
+    if (!row.grade || !row.className) continue;
+    const gradeKey = row.grade.toLowerCase();
+    const classKey = row.className.toLowerCase();
+    let entry = gradeClasses.get(gradeKey);
+    if (!entry) {
+      entry = { grade: row.grade, classes: new Map() };
+      gradeClasses.set(gradeKey, entry);
+    }
+    const existing = entry.classes.get(classKey);
+    if (existing) existing.rows.push(row.rowNumber);
+    else entry.classes.set(classKey, { label: row.className, rows: [row.rowNumber], inDb: false });
+  }
+  for (const product of dbProducts) {
+    if (!product.grade || !product.className) continue;
+    const entry = gradeClasses.get(product.grade.toLowerCase());
+    if (!entry) continue;
+    const classKey = product.className.toLowerCase();
+    const existing = entry.classes.get(classKey);
+    if (existing) existing.inDb = true;
+    else entry.classes.set(classKey, { label: product.className, rows: [], inDb: true });
+  }
+  for (const entry of gradeClasses.values()) {
+    if (entry.classes.size <= 1) continue;
+    const all = [...entry.classes.values()];
+    const fileClasses = all.filter((item) => item.rows.length > 0);
+    const dbOnlyClasses = all.filter((item) => item.rows.length === 0 && item.inDb);
+    const conflictRow = fileClasses.length > 1 ? fileClasses[1].rows[0] : fileClasses[0]?.rows[0];
+    const message = fileClasses.length > 1
+      ? `型号“${entry.grade}”同时使用了多个分类（${all.map((item) => item.label).join("、")}），导入将保留原分类，建议核对是否统一`
+      : `型号“${entry.grade}”在文件中为 ${fileClasses.map((item) => item.label).join("、")}，系统已有分类 ${dbOnlyClasses.map((item) => item.label).join("、")}，导入将保留原分类，建议核对是否统一`;
+    warnings.push({ row: conflictRow, type: "grade_class_conflict", message });
+  }
+
+  // 2. 疑似币种与单价不匹配（CNY 单价过低或 USD 单价过高）
+  for (const row of rows) {
+    if (row.price === null || row.price <= 0) continue;
+    const currency = row.currency ?? (row.isUpdate ? null : "USD");
+    if (currency === "CNY" && row.price < 3000) {
+      warnings.push({
+        row: row.rowNumber,
+        type: "currency_price_mismatch",
+        message: `币种为 RMB（CNY），但单价仅 ${row.price}，疑似币种与单价不匹配`,
+      });
+    } else if (currency === "USD" && row.price > 5000) {
+      warnings.push({
+        row: row.rowNumber,
+        type: "currency_price_mismatch",
+        message: `币种为 USD，但单价高达 ${row.price}，疑似币种与单价不匹配`,
+      });
+    }
+  }
+
+  // 3. 相似客户名称（去标点、& 与 and 归一后相同，但原字面不同）
+  const customerGroups = new Map<string, Map<string, { name: string; firstRow?: number; inDb: boolean }>>();
+  for (const row of rows) {
+    if (!row.customerName) continue;
+    const key = normalizeCustomerKey(row.customerName);
+    if (!key) continue;
+    let group = customerGroups.get(key);
+    if (!group) {
+      group = new Map();
+      customerGroups.set(key, group);
+    }
+    const literalKey = row.customerName.toLowerCase();
+    if (!group.has(literalKey)) {
+      group.set(literalKey, { name: row.customerName, firstRow: row.rowNumber, inDb: false });
+    }
+  }
+  for (const dbName of dbCustomerNames) {
+    const trimmed = dbName.trim();
+    if (!trimmed) continue;
+    const key = normalizeCustomerKey(trimmed);
+    const group = key ? customerGroups.get(key) : undefined;
+    if (!group) continue;
+    const literalKey = trimmed.toLowerCase();
+    const existing = group.get(literalKey);
+    if (existing) existing.inDb = true;
+    else group.set(literalKey, { name: trimmed, inDb: true });
+  }
+  for (const group of customerGroups.values()) {
+    if (group.size <= 1) continue;
+    const variants = [...group.values()];
+    const fileVariants = variants.filter((item) => item.firstRow !== undefined);
+    const conflictRow = fileVariants.length > 1 ? fileVariants[1].firstRow : fileVariants[0]?.firstRow;
+    warnings.push({
+      row: conflictRow,
+      type: "similar_customer",
+      message: `发现相似客户名称：${variants.map((item) => item.name).join(" / ")}，建议核对是否为同一客户`,
+    });
+  }
+
+  // 4. 疑似完全重复行（合同号与发票号均非空，且客户/分类/型号/数量/合同号/发票号完全一致）
+  const duplicates = new Map<
+    string,
+    { customer: string; className: string; grade: string; quantity: number; contractNo: string; invoiceNo: string; rows: number[] }
+  >();
+  for (const row of rows) {
+    if (!row.customerName || !row.className || !row.grade || row.quantity === null || !row.contractNo || !row.invoiceNo) {
+      continue;
+    }
+    const key = [
+      row.customerName.toLowerCase(),
+      row.className.toLowerCase(),
+      row.grade.toLowerCase(),
+      String(row.quantity),
+      row.contractNo.toLowerCase(),
+      row.invoiceNo.toLowerCase(),
+    ].join("\u0000");
+    const group = duplicates.get(key);
+    if (group) group.rows.push(row.rowNumber);
+    else {
+      duplicates.set(key, {
+        customer: row.customerName,
+        className: row.className,
+        grade: row.grade,
+        quantity: row.quantity,
+        contractNo: row.contractNo,
+        invoiceNo: row.invoiceNo,
+        rows: [row.rowNumber],
+      });
+    }
+  }
+  for (const group of duplicates.values()) {
+    if (group.rows.length <= 1) continue;
+    warnings.push({
+      row: group.rows[1],
+      type: "duplicate_row",
+      message: `第 ${group.rows.join("、")} 行疑似完全重复（${group.customer} · ${group.className}/${group.grade} · ${group.quantity} 吨 · 合同 ${group.contractNo} · 发票 ${group.invoiceNo}）`,
+    });
+  }
+
+  return warnings;
 }
 
 /** 「客户"X"不存在」「产品"X / Y"不存在」的措辞判定：整份文件的报错是不是全都属于这一类 */
@@ -153,6 +355,7 @@ async function parseOrderRows(
   const errors: Array<{ row: number; message: string }> = [];
   const validRows: ImportedOrder[] = [];
   const previewRows: PreviewRow[] = [];
+  const inspectedRows: InspectedRow[] = [];
   // 表头原样带回前端：弹窗里显示的就是这份 Excel 自己的列（表头未必在第 1 行）
   const headers = readRowTexts(worksheet, headerRowNumber);
   const rawCells = (row: ExcelJS.Row) =>
@@ -221,6 +424,21 @@ async function parseOrderRows(
       if (group) group.rows.push(rowNumber);
       else orderNoRows.set(key, { key: suppliedOrderNo, rows: [rowNumber] });
     }
+    const parsedCurrency = parseCurrency(valueOf(row, mapping, "currency"));
+    const parsedContractNo = optionalText(valueOf(row, mapping, "contractNo"));
+    const parsedInvoiceNo = optionalText(valueOf(row, mapping, "invoiceNo"));
+    inspectedRows.push({
+      rowNumber,
+      customerName: rawCustomer,
+      className: rawClass,
+      grade: rawGrade,
+      quantity,
+      price,
+      currency: parsedCurrency,
+      isUpdate: Boolean(existing),
+      contractNo: parsedContractNo,
+      invoiceNo: parsedInvoiceNo,
+    });
     if (rowErrors.length) {
       const message = rowErrors.join("；");
       errors.push({ row: rowNumber, message });
@@ -255,10 +473,10 @@ async function parseOrderRows(
       productId: product!.id,
       className: product!.className,
       grade: product!.grade,
-      application: optionalText(valueOf(row, mapping, "application")),
+      application: optionalText(valueOf(row, mapping, "application"), true),
       quantity: quantity!,
       price,
-      currency: parseCurrency(valueOf(row, mapping, "currency")),
+      currency: parsedCurrency,
       orderNature: optionalText(valueOf(row, mapping, "orderNature")),
       productionBase: optionalText(valueOf(row, mapping, "productionBase")),
       pic: optionalText(valueOf(row, mapping, "pic")),
@@ -269,8 +487,8 @@ async function parseOrderRows(
       lcTtDate,
       actualShipmentDate,
       expectedArrivalDate,
-      contractNo: optionalText(valueOf(row, mapping, "contractNo")),
-      invoiceNo: optionalText(valueOf(row, mapping, "invoiceNo")),
+      contractNo: parsedContractNo,
+      invoiceNo: parsedInvoiceNo,
       status,
       notes: optionalText(valueOf(row, mapping, "notes")),
     });
@@ -284,9 +502,18 @@ async function parseOrderRows(
   const duplicateRowNumbers = new Set(validRows.filter((row) => row.duplicate).map((row) => row.rowNumber));
   for (const row of previewRows) row.duplicate = duplicateRowNumbers.has(row.row);
 
+  const dbProducts = inspectedRows.length
+    ? ((await db.prepare("SELECT class_name AS className, grade FROM products").all()) as Array<{ className: string; grade: string }>)
+    : [];
+  const dbCustomerNames = inspectedRows.length
+    ? ((await db.prepare("SELECT name FROM customers WHERE deleted_at IS NULL").all()) as Array<{ name: string }>).map((row) => row.name)
+    : [];
+  const warnings = collectImportWarnings(inspectedRows, dbProducts, dbCustomerNames);
+
   return {
     validRows,
     errors,
+    warnings,
     missingCustomers: [...missingCustomers.values()],
     missingProducts: [...missingProducts.values()],
     headers,
@@ -304,6 +531,7 @@ function buildPreviewPayload(parsed: ParsedOrders) {
     createCount,
     updateCount,
     errors: parsed.errors,
+    warnings: parsed.warnings,
     headers: parsed.headers,
     // 整份文件逐行返回（不截断）：弹窗要按行勾选，且按文件原样展示每一列
     preview: parsed.previewRows,
@@ -382,6 +610,16 @@ async function insertOrders(db: Database, validRows: ImportedOrder[], admin: Ses
   for (const [index, className] of classNames.entries()) {
     await insertClassDict.run(className, className, className, className, 100 + index);
   }
+  const insertBaseDict = db.prepare(`
+    INSERT OR IGNORE INTO dict_items (type, code, label, label_en, label_ko, sort_order)
+    VALUES ('production_base', ?, ?, ?, ?, ?)
+  `);
+  const productionBases = [
+    ...new Set(validRows.map((row) => row.productionBase?.trim().slice(0, 60)).filter((value): value is string => Boolean(value))),
+  ];
+  for (const [index, base] of productionBases.entries()) {
+    await insertBaseDict.run(base, base, base, base, 100 + index);
+  }
 
   // 用途写在订单行上，实际是牌号的属性：产品还没填用途时补上，已经填了的不覆盖
   // （系统里手工改过的口径优先于表格里 VLOOKUP 出来的值）
@@ -389,6 +627,7 @@ async function insertOrders(db: Database, validRows: ImportedOrder[], admin: Ses
     "UPDATE products SET application = ?, updated_at = datetime('now') WHERE id = ? AND application = ''",
   );
   await fillCustomerPic(db, validRows);
+  const today = todayInUtc8();
   for (const row of validRows) {
     if (row.application) await fillApplication.run(row.application.slice(0, 500), row.productId);
     // 同一个订单编号勾了多行时，第一行建单、后面几行更新同一条（不然会撞 order_no 的唯一约束）。
@@ -403,7 +642,7 @@ async function insertOrders(db: Database, validRows: ImportedOrder[], admin: Ses
         row.price, row.currency ?? "USD", row.orderNature ?? "", row.productionBase ?? "", row.pic ?? "",
         row.destination ?? "", row.tradeTerms ?? "", row.paymentMethod ?? "",
         row.shipmentMonth, row.lcTtDate, row.actualShipmentDate, row.expectedArrivalDate,
-        row.contractNo ?? "", row.invoiceNo ?? "", row.status ?? (row.actualShipmentDate ? "shipped" : "planned"),
+        row.contractNo ?? "", row.invoiceNo ?? "", row.status ?? inferOrderStatus(row, today),
         owner.ownerId, row.notes ?? "", admin.id));
       // 用自增 id 作为编号起点，跳过已有编号及本批手填编号。
       await finalizeSequentialCode(db, "orders", "order_no", Number(result.lastInsertRowid), row.orderNo, reservedCodes);
@@ -548,9 +787,16 @@ export async function POST(request: Request) {
       : detectHeaderRow(worksheet).row;
     const headerTexts = readRowTexts(worksheet, headerRowNumber);
     const auto = buildHeaderMapping(headerTexts);
+    const autoMapping: Record<string, number> = { ...auto.mapping };
     // 手动指定的列覆盖自动识别的结果（0 表示这一列不导入）
     const manual = parseMappingForm(form.get("mapping"), headerTexts.length);
-    const mapping: Record<string, number> = { ...auto.mapping, ...manual };
+    if (!autoMapping.notes && manual.notes === undefined) {
+      const trailingNotes = detectTrailingNotesColumn(worksheet, headerRowNumber, headerTexts, autoMapping);
+      if (trailingNotes && !Object.values(manual).includes(trailingNotes)) {
+        autoMapping.notes = trailingNotes;
+      }
+    }
+    const mapping: Record<string, number> = { ...autoMapping, ...manual };
     for (const [field, column] of Object.entries(mapping)) if (!column) delete mapping[field];
 
     const missing = REQUIRED_ORDER_FIELDS.filter((field) => !mapping[field]);

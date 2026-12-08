@@ -7,6 +7,28 @@ import { customerCanEdit, customerScope } from "@/lib/permissions";
 import { addCondition, searchLike, searchTerms, whereSql } from "@/lib/query";
 import { customerSchema } from "@/lib/validation";
 
+const CUSTOMER_SORT_COLUMNS: Record<string, { sql: string; nullsLast?: boolean }> = {
+  name: { sql: "c.name COLLATE NOCASE" },
+  orderCount: { sql: "orderCount" },
+  totalQuantity: { sql: "totalQuantity" },
+  latestOrderDate: { sql: "latestOrderDate", nullsLast: true },
+  latestVisitDate: { sql: "latestVisitDate", nullsLast: true },
+  updatedAt: { sql: "c.updated_at" },
+  id: { sql: "c.id" },
+};
+
+function customerOrderBy(searchParams: URLSearchParams, productId: number) {
+  const sortBy = searchParams.get("sortBy") || "";
+  if (sortBy && Object.hasOwn(CUSTOMER_SORT_COLUMNS, sortBy)) {
+    const config = CUSTOMER_SORT_COLUMNS[sortBy];
+    const direction = (searchParams.get("sortOrder") || "").toLowerCase() === "asc" ? "ASC" : "DESC";
+    const nulls = config.nullsLast ? " NULLS LAST" : "";
+    const tieBreaker = sortBy === "id" ? "" : ", c.id DESC";
+    return `${config.sql} ${direction}${nulls}${tieBreaker}`;
+  }
+  return `${productId ? "productOrderCount DESC, productLastOrderDate DESC NULLS LAST, " : ""}c.updated_at DESC, c.id DESC`;
+}
+
 export async function GET(request: Request) {
   try {
     const user = await requireApiUser();
@@ -62,14 +84,18 @@ export async function GET(request: Request) {
     if (searchParams.get("ownerId")) {
       addCondition(conditions, params, "c.owner_id = ?", Number(searchParams.get("ownerId")));
     }
-    // 按型号筛客户：口径是「买过」，只认未删除的订单，商机和拜访推荐都不算。
-    // 命中的客户会额外带出该型号的订单笔数 / 数量 / 最近下单日期（见下面的 productStats）
+    // 按型号筛客户：同时命中「买过该型号的订单」与「客户档案关联的使用产品」（覆盖未成交的开发潜客）。
+    // 已成交客户排在前面并带出订单笔数 / 数量 / 最近下单日期，未下单潜客在前端展示「在用 / 开发中」
     const productId = Number(searchParams.get("productId")) || 0;
     if (productId) {
       addCondition(
         conditions,
         params,
-        "EXISTS (SELECT 1 FROM orders po WHERE po.customer_id = c.id AND po.product_id = ? AND po.deleted_at IS NULL)",
+        `(
+          EXISTS (SELECT 1 FROM orders po WHERE po.customer_id = c.id AND po.product_id = ? AND po.deleted_at IS NULL)
+          OR EXISTS (SELECT 1 FROM customer_products cp WHERE cp.customer_id = c.id AND cp.product_id = ?)
+        )`,
+        productId,
         productId,
       );
     }
@@ -87,6 +113,7 @@ export async function GET(request: Request) {
         }
       : { sql: "", params: [] as number[] };
     const total = ((await db.prepare(`SELECT COUNT(*) AS count FROM customers c ${where}`).get(...params)) as { count: number }).count;
+    const orderBy = customerOrderBy(searchParams, productId);
     const rows = (await db
       .prepare(`
         SELECT c.id, c.name, c.name_en AS nameEn, c.short_name AS shortName, c.category, c.country, c.region,
@@ -99,12 +126,14 @@ export async function GET(request: Request) {
           (SELECT MAX(v.visit_date) FROM visits v WHERE v.customer_id = c.id AND v.deleted_at IS NULL) AS latestVisitDate,
           (SELECT COUNT(*) FROM opportunities o WHERE o.customer_id = c.id AND o.deleted_at IS NULL) AS opportunityCount,
           (SELECT COUNT(*) FROM orders ord WHERE ord.customer_id = c.id AND ord.deleted_at IS NULL) AS orderCount,
+          COALESCE((SELECT SUM(ord.quantity) FROM orders ord WHERE ord.customer_id = c.id AND ord.deleted_at IS NULL), 0) AS totalQuantity,
+          (SELECT MAX(ord.order_date) FROM orders ord WHERE ord.customer_id = c.id AND ord.deleted_at IS NULL) AS latestOrderDate,
           ${edit.sql} AS canEdit
           ${productStats.sql}
         FROM customers c
         JOIN users owner ON owner.id = c.owner_id
         ${where}
-        ORDER BY ${productId ? "productOrderCount DESC, productLastOrderDate DESC, " : ""}c.updated_at DESC, c.id DESC
+        ORDER BY ${orderBy}
         LIMIT ? OFFSET ?
       `)
       .all(...edit.params, ...productStats.params, ...params, pageSize, offset));

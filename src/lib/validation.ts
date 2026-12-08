@@ -159,6 +159,42 @@ export const orderSchema = z.object({
   notes: optionalText(2000),
 });
 
+const patchText = (max = 1000) =>
+  z
+    .union([z.string().trim().max(max, `不能超过 ${max} 个字符`), z.null()])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value ?? ""));
+
+const patchDate = z
+  .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日期格式应为 YYYY-MM-DD"), z.literal(""), z.null()])
+  .optional()
+  .transform((value) => (value === undefined ? undefined : value || null));
+
+const patchPrice = z.preprocess(
+  (value) => (value === undefined ? undefined : value === null || (typeof value === "string" && !value.trim()) ? null : value),
+  z.coerce.number().nonnegative("单价不能小于 0").nullable().optional(),
+);
+
+export const orderPatchSchema = z.object({
+  lcTtDate: patchDate,
+  actualShipmentDate: patchDate,
+  expectedArrivalDate: patchDate,
+  contractNo: patchText(120),
+  invoiceNo: patchText(120),
+  notes: patchText(2000),
+  pic: patchText(60),
+  status: z.enum(["planned", "confirmed", "shipped", "arrived", "cancelled"]).optional(),
+  price: patchPrice,
+  quantity: z.coerce.number().positive("数量必须大于 0").optional(),
+  orderNature: patchText(60),
+  productionBase: patchText(60),
+  destination: patchText(120),
+  tradeTerms: patchText(80),
+  paymentMethod: patchText(80),
+});
+
+export type OrderPatchInput = z.infer<typeof orderPatchSchema>;
+
 export const userSchema = z.object({
   username: z.string().trim().min(3, "账号至少 3 个字符").max(80),
   name: z.string().trim().min(2, "姓名至少 2 个字符").max(80),

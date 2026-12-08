@@ -6,10 +6,11 @@ import type { TranslateVars } from "@/lib/i18n";
 import { showFormValidationError, setServerFormErrors } from "@/lib/form-errors";
 import { formatMaterialModels } from "@/lib/material-models";
 import { apiFetch } from "@/lib/client-fetch";
-import { dictLabel, type DictMap, type DictType } from "@/lib/dicts";
+import { dictLabel, type DictItem, type DictMap, type DictType } from "@/lib/dicts";
 import { CustomerMaterialFields, type MaterialProductOption } from "./customer-material-fields";
 import { CompetitorsField } from "./competitor-fields";
 import { ContactsField, type ContactValue } from "./contact-fields";
+import { DictSelect } from "./dict-select";
 import { AttachmentsField } from "./product-attachments";
 import { useLocale } from "./providers";
 import { useCurrentUser } from "./user-context";
@@ -62,7 +63,19 @@ export function optionsFor(field: Field, lookups: Lookups, t: TFn, editing: bool
 }
 
 /** 字段配置渲染成 Form.Item，列表页与客户详情页共用同一套控件与校验 */
-export function ResourceFormFields({ fields, lookups, editing, recordId }: { fields: Field[]; lookups: Lookups; editing: boolean; recordId?: number }) {
+export function ResourceFormFields({
+  fields,
+  lookups,
+  editing,
+  recordId,
+  onDictCreated,
+}: {
+  fields: Field[];
+  lookups: Lookups;
+  editing: boolean;
+  recordId?: number;
+  onDictCreated?: (type: DictType, item: DictItem) => void;
+}) {
   const { t, locale } = useLocale();
   const user = useCurrentUser();
 
@@ -106,6 +119,19 @@ export function ResourceFormFields({ fields, lookups, editing, recordId }: { fie
     };
     let control: React.ReactNode;
     if (field.type === "textarea") control = <Input.TextArea rows={field.rows || 3} placeholder={field.placeholder || t("请输入{label}", { label: field.label })} showCount maxLength={field.maxLength || 2000} />;
+    else if (field.type === "select" && field.dictType) {
+      const dictType = field.dictType;
+      control = (
+        <DictSelect
+          dictType={dictType}
+          items={lookups.dicts?.[dictType] || []}
+          canCreate={user.role === "admin"}
+          allowClear={!field.required}
+          placeholder={commonSelectProps.placeholder}
+          onCreated={(item) => onDictCreated?.(dictType, item)}
+        />
+      );
+    }
     else if (field.type === "select") control = <Select {...commonSelectProps} />;
     else if (field.type === "multi") control = <Select {...commonSelectProps} mode="multiple" maxTagCount="responsive" />;
     else if (field.type === "date") control = <DatePicker style={{ width: "100%" }} format="YYYY-MM-DD" />;
@@ -290,6 +316,20 @@ export function CustomerEditModal({
     }
   }, [customerId, form, message, t]);
 
+  const handleDictCreated = useCallback((type: DictType, item: DictItem) => {
+    setLookups((prev) => {
+      const current = prev.dicts?.[type] || [];
+      if (current.some((existing) => existing.code === item.code)) return prev;
+      return {
+        ...prev,
+        dicts: {
+          ...prev.dicts,
+          [type]: [...current, item],
+        },
+      };
+    });
+  }, []);
+
   return (
     <Modal
       title={t("编辑客户")}
@@ -311,7 +351,7 @@ export function CustomerEditModal({
       {initialValues ? (
         <Form form={form} layout="vertical" requiredMark={true} initialValues={initialValues}>
           <FormValuesReset values={initialValues} />
-          <ResourceFormFields fields={fields} lookups={lookups} editing />
+          <ResourceFormFields fields={fields} lookups={lookups} editing onDictCreated={handleDictCreated} />
         </Form>
       ) : (
         <Skeleton active paragraph={{ rows: 8 }} />

@@ -27,7 +27,7 @@ type DashboardData = {
 };
 
 function formatQuantity(value: number) {
-  return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(value);
+  return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(value);
 }
 
 type DistributionDatum = { name: string; amount: number; quantity: number; orderCount: number };
@@ -117,7 +117,7 @@ export function Dashboard() {
   const statItems = data
     ? [
         { label: t("客户总数"), value: data.stats.customers, sub: undefined as string | undefined, icon: <TeamOutlined />, color: "#1769aa", bg: "#eaf3fb", href: "/customers" },
-        { label: t("开发项目"), value: data.stats.developingProjects, sub: undefined as string | undefined, icon: <ExperimentOutlined />, color: "#2f855a", bg: "#eaf7ef" },
+        { label: t("开发项目"), value: data.stats.developingProjects, sub: undefined as string | undefined, icon: <ExperimentOutlined />, color: "#2f855a", bg: "#eaf7ef", href: "/orders?orderNature=%E5%BC%80%E5%8F%91" },
         {
           label: t("本月 USD 订单"),
           value: data.stats.usdOrders.count,
